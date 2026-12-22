@@ -6,7 +6,7 @@ use crate::{
 };
 
 pub(super) struct Preferences {
-    pub(super) page: adw::PreferencesPage,
+    pub(super) dialog: adw::PreferencesDialog,
     theme: adw::ComboRow,
     language: adw::ComboRow,
     naming: adw::ComboRow,
@@ -36,6 +36,10 @@ const PHOTO_DELAYS: [PhotoDelay; 3] = [
 
 impl Preferences {
     pub(super) fn new(settings: &Settings) -> Self {
+        let dialog = adw::PreferencesDialog::builder()
+            .title(tr("Settings"))
+            .search_enabled(false)
+            .build();
         let page = adw::PreferencesPage::new();
         let appearance = adw::PreferencesGroup::builder()
             .title(tr("Appearance"))
@@ -103,8 +107,9 @@ impl Preferences {
         }
         profiles.add(&profile_actions);
         page.add(&profiles);
+        dialog.add(&page);
         Self {
-            page,
+            dialog,
             theme,
             language,
             naming,
@@ -202,6 +207,9 @@ impl Preferences {
                 let Some(window) = weak.upgrade() else {
                     return;
                 };
+                let Some(owner) = window.owner.upgrade() else {
+                    return;
+                };
                 let dialog = gtk::FileDialog::builder()
                     .title(tr("Choose an output folder"))
                     .build();
@@ -210,17 +218,13 @@ impl Preferences {
                     dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
                 }
                 let weak = Rc::downgrade(&window);
-                dialog.select_folder(
-                    window.owner.upgrade().as_ref(),
-                    gio::Cancellable::NONE,
-                    move |result| {
-                        if let (Some(window), Ok(file)) = (weak.upgrade(), result)
-                            && let Some(path) = file.path()
-                        {
-                            window.set_folder(media, Some(path));
-                        }
-                    },
-                );
+                dialog.select_folder(Some(&owner), gio::Cancellable::NONE, move |result| {
+                    if let (Some(window), Ok(file)) = (weak.upgrade(), result)
+                        && let Some(path) = file.path()
+                    {
+                        window.set_folder(media, Some(path));
+                    }
+                });
             });
         }
         for (button, operation) in [

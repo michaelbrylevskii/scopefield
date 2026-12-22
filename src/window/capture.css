@@ -8,8 +8,8 @@
 }
 
 .capture-view button.capture-sidebar-toggle,
-.capture-view .over-preview button.capture-header-control,
-.capture-view .over-preview dropdown.capture-header-control > button,
+.capture-view .capture-header button.capture-header-control,
+.capture-view .capture-header dropdown.capture-header-control > button,
 .capture-view .capture-header windowcontrols.start > button > image,
 .capture-view .over-preview windowcontrols.end > button > image,
 button.capture-retry {
@@ -18,8 +18,8 @@ button.capture-retry {
 }
 
 .capture-view button.capture-sidebar-toggle:hover,
-.capture-view .over-preview button.capture-header-control:hover,
-.capture-view .over-preview dropdown.capture-header-control > button:hover,
+.capture-view .capture-header button.capture-header-control:hover,
+.capture-view .capture-header dropdown.capture-header-control > button:hover,
 .capture-view .capture-header windowcontrols.start > button:hover > image,
 .capture-view .over-preview windowcontrols.end > button:hover > image,
 button.capture-retry:hover {

@@ -161,11 +161,7 @@ fn build_window(
     update_header(&split);
     split.connect_show_sidebar_notify(update_header);
 
-    let stack = gtk::Stack::new();
-    stack.add_named(&split, Some("capture"));
-    stack.add_named(&preferences.page, Some("settings"));
-    stack.set_visible_child_name("capture");
-    toolbar.set_content(Some(&stack));
+    toolbar.set_content(Some(&split));
 
     let sidebar_toggle = gtk::ToggleButton::builder()
         .icon_name("sidebar-show-right-symbolic")
@@ -179,50 +175,26 @@ fn build_window(
         .build();
     header.pack_start(&sidebar_toggle);
 
-    let profiles = gtk::DropDown::builder()
-        .css_classes(["capture-header-control"])
-        .tooltip_text(tr("Current profile"))
-        .build();
-    profiles.update_property(&[gtk::accessible::Property::Label(tr("Current profile"))]);
-    header.pack_end(&profiles);
     let preferences_button = gtk::Button::builder()
         .icon_name("emblem-system-symbolic")
         .css_classes(["capture-header-control"])
         .tooltip_text(tr("Settings"))
         .build();
-    header.pack_end(&preferences_button);
-    let capture_view = stack.clone();
-    let page_toolbar = toolbar.downgrade();
-    let page_header = header.downgrade();
-    let page_window = owner.downgrade();
+    preferences_button.update_property(&[gtk::accessible::Property::Label(tr("Settings"))]);
+    header.pack_start(&preferences_button);
+    let preferences_dialog = preferences.dialog.downgrade();
     preferences_button.connect_clicked(move |button| {
-        let in_settings = capture_view.visible_child_name().as_deref() == Some("settings");
-        capture_view.set_visible_child_name(if in_settings { "capture" } else { "settings" });
-        sidebar_toggle.set_visible(in_settings);
-        if let Some(toolbar) = page_toolbar.upgrade() {
-            toolbar.set_extend_content_to_top_edge(in_settings);
+        if let Some(dialog) = preferences_dialog.upgrade() {
+            dialog.present(Some(button));
         }
-        if let Some(header) = page_header.upgrade() {
-            header.set_show_title(!in_settings);
-        }
-        if let Some(window) = page_window.upgrade() {
-            if in_settings {
-                window.add_css_class("capture-view");
-            } else {
-                window.remove_css_class("capture-view");
-            }
-        }
-        button.set_icon_name(if in_settings {
-            "emblem-system-symbolic"
-        } else {
-            "go-previous-symbolic"
-        });
-        button.set_tooltip_text(Some(tr(if in_settings {
-            "Settings"
-        } else {
-            "Back to camera"
-        })));
     });
+
+    let profiles = gtk::DropDown::builder()
+        .css_classes(["capture-header-control"])
+        .tooltip_text(tr("Current profile"))
+        .build();
+    profiles.update_property(&[gtk::accessible::Property::Label(tr("Current profile"))]);
+    header.pack_start(&profiles);
 
     let breakpoint = adw::Breakpoint::new(
         adw::BreakpointCondition::parse("max-width: 760sp").expect("valid breakpoint"),
@@ -886,6 +858,10 @@ impl Window {
     fn toast(&self, message: &str) {
         let toast = adw::Toast::new(message);
         toast.set_use_markup(false);
+        if self.preferences.dialog.is_mapped() {
+            self.preferences.dialog.add_toast(toast);
+            return;
+        }
         let sidebar_covers_preview = self.split.is_collapsed() && self.split.shows_sidebar();
         if self.preview_toasts.is_mapped() && !sidebar_covers_preview {
             self.preview_toasts.add_toast(toast);
@@ -979,6 +955,67 @@ mod tests {
         };
 
         wait_for_mode((1280, 720), gst::Fraction::new(30, 1));
+        let owner = window.owner.upgrade().unwrap();
+        let settings_button = window
+            .profiles
+            .prev_sibling()
+            .and_downcast::<gtk::Button>()
+            .unwrap();
+        let sidebar_toggle = settings_button
+            .prev_sibling()
+            .and_downcast::<gtk::ToggleButton>()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while window.profiles.width() == 0 {
+            context.iteration(false);
+            assert!(
+                Instant::now() < deadline,
+                "header controls must be laid out"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let left = |widget: &gtk::Widget| widget.compute_bounds(&owner).unwrap().x();
+        assert!(left(sidebar_toggle.upcast_ref()) < left(settings_button.upcast_ref()));
+        assert!(left(settings_button.upcast_ref()) < left(window.profiles.upcast_ref()));
+        assert!(left(window.profiles.upcast_ref()) < owner.width() as f32 / 2.);
+
+        let dialog = &window.preferences.dialog;
+        let frame_time = || {
+            window
+                .session
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .capture
+                .latest()
+                .and_then(|sample| sample.buffer()?.pts())
+                .unwrap()
+        };
+        for _ in 0..2 {
+            settings_button.emit_clicked();
+            assert_eq!(owner.visible_dialog().as_ref(), Some(dialog.upcast_ref()));
+            assert_eq!(owner.dialogs().n_items(), 1);
+            assert!(window.picture.is_mapped());
+            let before = frame_time();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while frame_time() <= before {
+                context.iteration(false);
+                assert!(
+                    Instant::now() < deadline,
+                    "preview must keep receiving frames"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(dialog.close());
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while dialog.is_mapped() {
+                context.iteration(false);
+                assert!(Instant::now() < deadline, "settings must close");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(owner.visible_dialog().is_none());
+        }
+
         let preview = window.picture.parent().unwrap();
         let actions = window.take_photo.parent().unwrap();
         assert_eq!(actions.parent(), Some(preview));
