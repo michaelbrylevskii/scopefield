@@ -64,7 +64,14 @@ impl Window {
             self.toast(tr("Waiting for a camera frame"));
             return;
         };
-        let target = match FileTarget::new(&self.settings.borrow(), Media::Photo) {
+        let (target, format) = {
+            let settings = self.settings.borrow();
+            (
+                FileTarget::new(&settings, Media::Photo),
+                settings.profile().photo_format,
+            )
+        };
+        let target = match target {
             Ok(target) => target,
             Err(error) => {
                 self.toast(&format!("{} · {error:#}", tr("Photo could not be saved")));
@@ -82,7 +89,8 @@ impl Window {
         glib::spawn_future_local(async move {
             let _hold = hold;
             let result =
-                gio::spawn_blocking(move || crate::output::save_photo(&sample, &target)).await;
+                gio::spawn_blocking(move || crate::output::save_photo(&sample, &target, format))
+                    .await;
             let Some(window) = weak.upgrade() else {
                 return;
             };

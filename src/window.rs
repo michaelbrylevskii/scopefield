@@ -299,14 +299,20 @@ fn build_window(
         .build();
     preview.add_overlay(&photo_countdown);
 
-    let take_photo = gtk::Button::builder()
+    let photo_icon = gtk::Image::builder()
         .icon_name("camera-photo-symbolic")
+        .pixel_size(28)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .build();
+    let take_photo = gtk::Button::builder()
+        .child(&photo_icon)
         .tooltip_text(tr("Take photo (Ctrl+S)"))
         .sensitive(false)
         .css_classes(["capture-photo", "circular"])
         .valign(gtk::Align::Center)
-        .width_request(56)
-        .height_request(56)
+        .width_request(64)
+        .height_request(64)
         .build();
     take_photo.update_property(&[gtk::accessible::Property::Label(tr("Take photo"))]);
     let record = gtk::Button::builder()
@@ -315,8 +321,8 @@ fn build_window(
         .sensitive(false)
         .css_classes(["capture-record", "circular"])
         .valign(gtk::Align::Center)
-        .width_request(48)
-        .height_request(48)
+        .width_request(54)
+        .height_request(54)
         .build();
     record.update_property(&[gtk::accessible::Property::Label(tr("Record video"))]);
     let timer = gtk::Label::builder()
@@ -928,6 +934,7 @@ fn fill(row: &adw::ComboRow, labels: impl Iterator<Item = String>, index: Option
 mod tests {
     use super::*;
     use crate::recording::options::{AudioCodec, AudioInput, Container, Options, VideoCodec};
+    use crate::settings::PhotoFormat;
 
     #[test]
     #[ignore = "requires a GTK display and gtk4paintablesink"]
@@ -1005,38 +1012,55 @@ mod tests {
             select_label(&panel.container, Container::Matroska.label());
             select_label(&panel.audio, AudioCodec::Opus.label());
             select_label(&panel.input, tr("Test tone"));
+            let video = if VideoCodec::H265.encoder().is_some() {
+                select_label(&panel.video, VideoCodec::H265.label());
+                VideoCodec::H265
+            } else {
+                VideoCodec::Vp8
+            };
             let input = panel.inputs.borrow().choices()[1].0.clone();
             assert!(matches!(input, AudioInput::Device(_)));
-            let options = Options {
+            with_sound = Some(Options {
                 container: Container::Matroska,
-                video: VideoCodec::Vp8,
+                video,
                 audio: Some(AudioCodec::Opus),
                 input,
-            };
-            let mut settings = Settings::load(&settings_path).unwrap();
-            assert_eq!(settings.profile().recording, options);
-            let mut silent = settings.profile().clone();
-            silent.name = "Silent".into();
-            silent.recording = Options::default();
-            settings.profiles.push(silent);
-            *window.settings.borrow_mut() = settings;
-            window.sync_profile_picker();
-            window.profiles.set_selected(1);
-            assert!(!panel.input.is_sensitive());
-            assert_eq!(
-                Settings::load(&settings_path).unwrap().profile().recording,
-                Options::default()
-            );
-            window.profiles.set_selected(0);
+            });
+        }
+        select_label(&panel.photo, PhotoFormat::Jpeg.label());
+        let mut settings = Settings::load(&settings_path).unwrap();
+        assert_eq!(settings.profile().photo_format, PhotoFormat::Jpeg);
+        let mut silent = settings.profile().clone();
+        silent.name = "Silent".into();
+        silent.recording = Options::default();
+        silent.photo_format = PhotoFormat::Png;
+        settings.profiles.push(silent);
+        *window.settings.borrow_mut() = settings;
+        window.sync_profile_picker();
+        window.profiles.set_selected(1);
+        assert!(!panel.input.is_sensitive());
+        assert_eq!(
+            selected(&panel.photo, &PhotoFormat::ALL),
+            Some(PhotoFormat::Png)
+        );
+        assert_eq!(
+            Settings::load(&settings_path).unwrap().profile().recording,
+            Options::default()
+        );
+        window.profiles.set_selected(0);
+        assert_eq!(
+            selected(&panel.photo, &PhotoFormat::ALL),
+            Some(PhotoFormat::Jpeg)
+        );
+        if let Some(options) = &with_sound {
             assert!(panel.input.is_sensitive());
             assert_eq!(panel.input.selected(), 1);
             assert_eq!(
-                Settings::load(&settings_path).unwrap().profile().recording,
+                &Settings::load(&settings_path).unwrap().profile().recording,
                 options
             );
-            wait_for_mode((640, 480), gst::Fraction::new(15, 1));
-            with_sound = Some(options);
         }
+        wait_for_mode((640, 480), gst::Fraction::new(15, 1));
 
         {
             let mut settings = window.settings.borrow_mut();
@@ -1049,6 +1073,7 @@ mod tests {
         assert!(!panel.container.is_sensitive());
         assert!(!panel.audio.is_sensitive());
         assert!(!panel.input.is_sensitive());
+        assert!(panel.photo.is_sensitive());
         window.photo();
 
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -1075,6 +1100,16 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(5));
         }
+
+        let photo_bounds = window.take_photo.compute_bounds(&actions).unwrap();
+        let record_bounds = window.record.compute_bounds(&actions).unwrap();
+        assert!(photo_bounds.width() >= 64. && photo_bounds.height() >= 64.);
+        assert!(record_bounds.width() >= 54. && record_bounds.height() >= 54.);
+        let icon = window.take_photo.child().unwrap();
+        assert_eq!((icon.width(), icon.height()), (28, 28));
+        let photos = std::fs::read_dir(directory.path().join("photos")).unwrap();
+        let path = photos.into_iter().next().unwrap().unwrap().path();
+        assert_eq!(path.extension().unwrap(), "jpg");
 
         window.finish_recording();
         assert!(!panel.container.is_sensitive());

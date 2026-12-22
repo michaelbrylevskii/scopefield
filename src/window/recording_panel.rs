@@ -1,12 +1,16 @@
 use super::*;
-use crate::recording::{
-    audio::Inputs,
-    options::{AudioCodec, AudioInput, Container, Options},
+use crate::{
+    recording::{
+        audio::Inputs,
+        options::{AudioCodec, AudioInput, Container},
+    },
+    settings::{PhotoFormat, Profile},
 };
 
 pub(super) struct RecordingPanel {
     pub group: adw::PreferencesGroup,
     pub inputs: RefCell<Inputs>,
+    pub photo: adw::ComboRow,
     pub container: adw::ComboRow,
     pub video: adw::ComboRow,
     pub audio: adw::ComboRow,
@@ -17,18 +21,20 @@ pub(super) struct RecordingPanel {
 impl RecordingPanel {
     pub fn new(test_source: bool) -> Self {
         let group = adw::PreferencesGroup::builder()
-            .title(tr("Recording"))
+            .title(tr("Photo and video"))
             .build();
+        let photo = adw::ComboRow::builder().title(tr("Photo format")).build();
         let container = adw::ComboRow::builder().title(tr("Video format")).build();
         let video = adw::ComboRow::builder().title(tr("Video codec")).build();
         let audio = adw::ComboRow::builder().title(tr("Audio codec")).build();
         let input = adw::ComboRow::builder().title(tr("Audio input")).build();
-        for row in [&container, &video, &audio, &input] {
+        for row in [&photo, &container, &video, &audio, &input] {
             group.add(row);
         }
         Self {
             group,
             inputs: RefCell::new(Inputs::new(test_source)),
+            photo,
             container,
             video,
             audio,
@@ -37,8 +43,16 @@ impl RecordingPanel {
         }
     }
 
-    pub fn sync(&self, options: &Options, locked: bool) {
+    pub fn sync(&self, profile: &Profile, locked: bool) {
         self.updating.set(true);
+        fill(
+            &self.photo,
+            PhotoFormat::ALL
+                .into_iter()
+                .map(|format| format.label().into()),
+            position(&PhotoFormat::ALL, Some(profile.photo_format)),
+        );
+        let options = &profile.recording;
         fill_choice(
             &self.container,
             containers().map(|value| (value, value.label().into())),
@@ -77,6 +91,21 @@ impl RecordingPanel {
     }
 
     pub fn connect(&self, window: &Rc<Window>) {
+        let weak = Rc::downgrade(window);
+        self.photo.connect_selected_notify(move |row| {
+            let Some(window) = weak
+                .upgrade()
+                .filter(|window| !window.recording_panel.updating.get())
+            else {
+                return;
+            };
+            let previous = window.settings.borrow().profile().photo_format;
+            if let Some(format) =
+                selected(row, &PhotoFormat::ALL).filter(|&format| format != previous)
+            {
+                window.mutate_settings(|settings| settings.profile_mut().photo_format = format);
+            }
+        });
         for (row, choice) in [
             (&self.container, Choice::Container),
             (&self.video, Choice::Video),
@@ -144,10 +173,8 @@ impl Window {
     }
 
     pub(super) fn sync_recording_panel(&self) {
-        self.recording_panel.sync(
-            &self.settings.borrow().profile().recording,
-            self.camera_locked(),
-        );
+        self.recording_panel
+            .sync(self.settings.borrow().profile(), self.camera_locked());
     }
 }
 

@@ -20,6 +20,7 @@ pub struct Profile {
     pub controls: BTreeMap<u32, i64>,
     pub shutter: crate::shutter::Shutter,
     pub recording: crate::recording::options::Options,
+    pub photo_format: PhotoFormat,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -129,6 +130,31 @@ pub enum Naming {
     Counter,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub enum PhotoFormat {
+    #[default]
+    Png,
+    Jpeg,
+}
+
+impl PhotoFormat {
+    pub const ALL: [Self; 2] = [Self::Png, Self::Jpeg];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Png => "PNG",
+            Self::Jpeg => "JPEG",
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub enum PhotoDelay {
     Off,
@@ -171,10 +197,11 @@ mod tests {
             },
             recording: crate::recording::options::Options {
                 container: crate::recording::options::Container::Mp4,
-                video: crate::recording::options::VideoCodec::H264,
+                video: crate::recording::options::VideoCodec::H265,
                 audio: Some(crate::recording::options::AudioCodec::Aac),
                 input: crate::recording::options::AudioInput::Device("audio-id".into()),
             },
+            photo_format: PhotoFormat::Jpeg,
         });
         settings.active = 1;
         settings.photos = Some(dir.path().join("photos"));
@@ -195,5 +222,6 @@ mod tests {
         let old = Settings::load(&path).unwrap();
         assert_eq!(old.profile().name, "Old profile");
         assert_eq!(old.profile().recording, Default::default());
+        assert_eq!(old.profile().photo_format, PhotoFormat::Png);
     }
 }

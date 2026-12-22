@@ -100,8 +100,8 @@ impl Container {
         use VideoCodec::*;
         let codecs: &[_] = match self {
             Self::WebM => &[Vp8, Vp9],
-            Self::Matroska => &[Vp8, Vp9, H264],
-            Self::Mp4 => &[H264],
+            Self::Matroska => &[Vp8, Vp9, H264, H265],
+            Self::Mp4 => &[H264, H265],
         };
         codecs
             .iter()
@@ -132,6 +132,7 @@ pub enum VideoCodec {
     Vp8,
     Vp9,
     H264,
+    H265,
 }
 
 impl VideoCodec {
@@ -140,6 +141,7 @@ impl VideoCodec {
             Self::Vp8 => "VP8",
             Self::Vp9 => "VP9",
             Self::H264 => "H.264",
+            Self::H265 => "H.265 (HEVC)",
         }
     }
 
@@ -152,6 +154,10 @@ impl VideoCodec {
             }
             Self::H264 if has_element("openh264enc") && has_element("h264parse") => {
                 "openh264enc bitrate=2048000 ! h264parse ! video/x-h264,stream-format=avc"
+            }
+            Self::H265 if has_element("x265enc") && has_element("h265parse") => {
+                "x265enc speed-preset=ultrafast tune=zerolatency option-string=pools=none:frame-threads=2
+                ! h265parse ! video/x-h265,stream-format=hvc1,alignment=au"
             }
             _ => return None,
         };

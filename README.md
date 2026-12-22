@@ -4,9 +4,9 @@
 
 Scopefield is a GNOME desktop app for USB microscopes and other Video4Linux cameras. It puts the live view and capture controls in one window.
 
-It can switch cameras and capture modes while running, and save full-resolution PNG photos. Press <kbd>Ctrl</kbd>+<kbd>S</kbd> to take a photo or <kbd>Ctrl</kbd>+<kbd>R</kbd> to start or stop recording. Photos remain available during recording. By default, captures go into `Scopefield` subfolders under Pictures and Videos.
+It can switch cameras and capture modes while running, and save full-resolution PNG or JPEG photos. Press <kbd>Ctrl</kbd>+<kbd>S</kbd> to take a photo or <kbd>Ctrl</kbd>+<kbd>R</kbd> to start or stop recording. Photos remain available during recording. By default, captures go into `Scopefield` subfolders under Pictures and Videos.
 
-Use the Recording section in the sidebar to choose WebM, Matroska or MP4, the video and audio codecs, and a microphone or the system default input. Video defaults to WebM with VP8 and no audio. Each profile remembers its recording settings.
+Use the Photo and video section in the sidebar to choose the photo format, video container, codecs and audio input. Each profile remembers its settings. Photos default to PNG, and JPEG uses quality 90. Video defaults to WebM with VP8 and no audio.
 
 Switch capture profiles in the header. Open Settings to set the app theme and language, choose capture folders, and select a filename pattern.
 
@@ -17,6 +17,8 @@ For supported USB shutter buttons, bind single, double, and long presses to phot
 Install Rust 1.92 or newer, the development packages for GTK 4.12+, Libadwaita 1.5+ and GStreamer 1.22+, and libclang plus the Linux userspace headers for the V4L2 bindings. At runtime, GStreamer needs the GTK 4 paintable sink (`gtk4paintablesink`), the Video4Linux, JPEG, VP8 and WebM plugins, and the base plugins.
 
 Available formats and codecs depend on the installed GStreamer plugins. For MP4 with H.264 and AAC, install plugins providing `mp4mux`, `x264enc` or `openh264enc` with `h264parse`, and `avenc_aac` or `voaacenc`. Audio input uses the PulseAudio plugin (`pulsesrc`), including on PipeWire with `pipewire-pulse`.
+
+H.265 in Matroska or MP4 requires the GStreamer elements `x265enc` and `h265parse`.
 
 ```sh
 cargo run --locked

@@ -3,7 +3,7 @@ use std::{fs, io, path::PathBuf};
 use anyhow::{Context, Result};
 use gst::glib;
 
-use crate::settings::{Naming, Settings};
+use crate::settings::{Naming, PhotoFormat, Settings};
 
 #[derive(Clone, Copy)]
 pub enum Media {
@@ -14,7 +14,7 @@ pub enum Media {
 impl Media {
     fn extension(self, settings: &Settings) -> &'static str {
         match self {
-            Self::Photo => "png",
+            Self::Photo => settings.profile().photo_format.extension(),
             Self::Video => settings.profile().recording.container.extension(),
         }
     }
@@ -107,9 +107,13 @@ impl FileTarget {
     }
 }
 
-pub fn save_photo(sample: &gst::Sample, target: &FileTarget) -> Result<PathBuf> {
+pub fn save_photo(
+    sample: &gst::Sample,
+    target: &FileTarget,
+    format: PhotoFormat,
+) -> Result<PathBuf> {
     let mut temp = target.create_temp()?;
-    crate::capture::write_png(sample, &mut temp)?;
+    crate::capture::write_photo(sample, format, &mut temp)?;
     Ok(target.commit(temp)?)
 }
 

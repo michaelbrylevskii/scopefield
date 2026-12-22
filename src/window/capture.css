@@ -57,7 +57,6 @@ button.capture-record {
 button.capture-photo {
     background: #f7f8fa;
     color: #202229;
-    -gtk-icon-size: 22px;
 }
 
 button.capture-photo:hover {

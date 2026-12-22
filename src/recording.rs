@@ -85,7 +85,7 @@ impl Recording {
         let encoder = options.video.encoder().context("Missing video encoder")?;
         let caps = first.caps().context("The camera frame has no format")?;
         let mut padding = String::new();
-        if options.video == VideoCodec::H264 {
+        if matches!(options.video, VideoCodec::H264 | VideoCodec::H265) {
             let info = gst_video::VideoInfo::from_caps(caps)?;
             let right = (info.width() % 2) as i32;
             let bottom = (info.height() % 2) as i32;
@@ -265,7 +265,12 @@ mod tests {
         )
         .unwrap();
         let mut bytes = Vec::new();
-        crate::capture::write_png(&capture.wait_for_frame(), &mut bytes).unwrap();
+        crate::capture::write_photo(
+            &capture.wait_for_frame(),
+            crate::settings::PhotoFormat::Png,
+            &mut bytes,
+        )
+        .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(250));
         let video = recording.finish().unwrap();
         assert_eq!(video.dropped, 0);
@@ -351,6 +356,24 @@ mod tests {
                 "video/x-h264",
                 "audio/mpeg",
             ),
+            (
+                Container::Matroska,
+                VideoCodec::H265,
+                AudioCodec::Opus,
+                "mkv",
+                "matroskademux",
+                "video/x-h265",
+                "audio/x-opus",
+            ),
+            (
+                Container::Mp4,
+                VideoCodec::H265,
+                AudioCodec::Aac,
+                "mp4",
+                "qtdemux",
+                "video/x-h265",
+                "audio/mpeg",
+            ),
         ] {
             let options = Options {
                 container,
@@ -401,7 +424,7 @@ mod tests {
                     assert_eq!(caps.name(), media);
                     if name == "video" {
                         let encoded_size = |size: u32| {
-                            if video == VideoCodec::H264 {
+                            if matches!(video, VideoCodec::H264 | VideoCodec::H265) {
                                 size.next_multiple_of(2) as i32
                             } else {
                                 size as i32
@@ -412,6 +435,9 @@ mod tests {
                             caps.get::<i32>("height").unwrap(),
                             encoded_size(mode.size.1)
                         );
+                        if video == VideoCodec::H265 {
+                            assert_eq!(caps.get::<&str>("stream-format").unwrap(), "hvc1");
+                        }
                     }
                     let buffer = sample.buffer().unwrap();
                     if !buffer.flags().contains(gst::BufferFlags::HEADER)
