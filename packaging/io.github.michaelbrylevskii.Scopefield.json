@@ -1,0 +1,36 @@
+{
+  "app-id": "io.github.michaelbrylevskii.Scopefield",
+  "runtime": "org.gnome.Platform",
+  "runtime-version": "51",
+  "sdk": "org.gnome.Sdk",
+  "sdk-extensions": [
+    "org.freedesktop.Sdk.Extension.rust-stable",
+    "org.freedesktop.Sdk.Extension.llvm22"
+  ],
+  "command": "scopefield",
+  "finish-args": [
+    "--share=ipc",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--socket=pulseaudio",
+    "--device=all",
+    "--filesystem=xdg-pictures:create",
+    "--filesystem=xdg-videos:create"
+  ],
+  "build-options": {
+    "append-path": "/usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin",
+    "env": {"LIBCLANG_PATH": "/usr/lib/sdk/llvm22/lib"}
+  },
+  "modules": [
+    {
+      "name": "scopefield",
+      "buildsystem": "simple",
+      "build-commands": [
+        "cargo build --release --frozen",
+        "bash packaging/install.sh \"$PWD/target/release/scopefield\" /app",
+        "install -Dm644 LICENSE /app/share/licenses/scopefield/LICENSE"
+      ],
+      "sources": [{"type": "dir", "path": "source"}]
+    }
+  ]
+}

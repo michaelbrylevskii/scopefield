@@ -1,45 +1,54 @@
+<div align="center">
+
+<img src="data/icons/io.github.michaelbrylevskii.Scopefield.png" alt="" width="112">
+
 # Scopefield
 
-[Читать по-русски](README.ru.md)
+**A GNOME camera for USB microscopes**
 
-Scopefield is a GNOME desktop app for USB microscopes and other Video4Linux cameras. It puts the live view and capture controls in one window.
+[**Download**](https://github.com/michaelbrylevskii/scopefield/releases/latest) · [Русский](README.ru.md) · [Developer docs](docs/README.md)
 
-It can switch cameras and capture modes while running, and save full-resolution PNG or JPEG photos. Press <kbd>Ctrl</kbd>+<kbd>S</kbd> to take a photo or <kbd>Ctrl</kbd>+<kbd>R</kbd> to start or stop recording. Photos remain available during recording. By default, captures go into `Scopefield` subfolders under Pictures and Videos.
+</div>
 
-Use the Photo and video section in the sidebar to choose the photo format, video container, codecs and audio input. Each profile remembers its settings. Photos default to PNG, and JPEG uses quality 90. Video defaults to WebM with VP8 and no audio.
+## Features
 
-The profile picker, Settings button, and sidebar toggle are at the top-right of the live view. Settings opens a dialog for the app theme and language, capture folders, and filename patterns.
+- **Live view and camera controls** in one window. Switch cameras, resolution and frame rate while the app is open. Adjust exposure, focus and white balance when the camera supports them.
+- **Photos and video.** Save full-resolution PNG or JPEG photos, including during recording. Record WebM, MP4 or Matroska with a selectable audio input.
+- **Profiles** remember the camera, capture mode, image adjustments, codecs, audio input and shutter actions.
+- **USB shutter buttons.** Assign photo and video actions to single, double and long presses on supported devices.
+- **English and Russian**, light and dark themes, separate capture folders, and configurable filenames.
 
-For supported USB shutter buttons, bind single, double, and long presses to photo and video actions. The app can learn the button code for a selected camera.
+Press <kbd>Ctrl</kbd>+<kbd>S</kbd> for a photo or <kbd>Ctrl</kbd>+<kbd>R</kbd> to start or stop recording. Open Settings from the gear in the preview to change the app preferences or manage profiles.
 
-## Run from source
+## Download
 
-Install Rust 1.92 or newer, the development packages for GTK 4.12+, Libadwaita 1.5+ and GStreamer 1.22+, and libclang plus the Linux userspace headers for the V4L2 bindings. At runtime, GStreamer needs the GTK 4 paintable sink (`gtk4paintablesink`), the Video4Linux, JPEG, VP8 and WebM plugins, and the base plugins.
+The latest release includes packages for **x86_64 and ARM64** and a `SHA256SUMS` file. [GitHub Releases](https://github.com/michaelbrylevskii/scopefield/releases/latest)
 
-Available formats and codecs depend on the installed GStreamer plugins. For MP4 with H.264 and AAC, install plugins providing `mp4mux`, `x264enc` or `openh264enc` with `h264parse`, and `avenc_aac` or `voaacenc`. Audio input uses the PulseAudio plugin (`pulsesrc`), including on PipeWire with `pipewire-pulse`.
+| Package | Installation |
+| --- | --- |
+| Flatpak | Add [Flathub](https://flathub.org/setup) for the GNOME runtime, then run `flatpak install --user ./Scopefield-<version>-<arch>.flatpak`. |
+| DEB | On Ubuntu 24.04 or newer, run `sudo apt install ./scopefield-<version>-<arch>.deb`. Ubuntu calls these architectures `amd64` and `arm64`. |
+| RPM | On Fedora 44 or newer, run `sudo dnf install ./scopefield-<version>-1.fc44.<arch>.rpm`. |
+| AppImage | Make the file executable and launch it. Use `--appimage-extract-and-run` if FUSE is unavailable. The image uses the host libraries and plugins listed below. It targets glibc 2.39 or newer. |
 
-H.265 in Matroska or MP4 requires the GStreamer elements `x265enc` and `h265parse`.
+Scopefield needs read access to the camera and, for the cable shutter button, its Linux input device. The shutter section shows whether the device is accessible.
+
+## Runtime and codecs
+
+Native builds use GTK 4.12+, Libadwaita 1.5+ and GStreamer 1.22+. Install the GStreamer base and good plugin sets for V4L2, JPEG, VP8 and WebM. Install the PulseAudio plugin for audio input, including on PipeWire with `pipewire-pulse`. Scopefield uses `gtk4paintablesink` for preview when available.
+
+The sidebar shows which codecs are available. H.264 needs `h264parse` and either `x264enc` or `openh264enc`. H.265 needs `x265enc` and `h265parse`. AAC needs `avenc_aac` or `voaacenc`. The Flatpak uses plugins from its GNOME runtime.
+
+## Development and license
+
+Build with Rust 1.92+, GTK, Libadwaita and GStreamer development packages, `glib-compile-resources`, libclang, and Linux userspace headers.
 
 ```sh
-cargo run --locked
-```
-
-Run with `--test-source` after `--` to use a synthetic camera and audio input.
-
-```sh
+cargo run --locked -- --test-source
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-## Install the GNOME launcher
+For a local launcher, run `cargo build --release --locked`, then `sh packaging/install.sh "$PWD/target/release/scopefield" "$HOME/.local" "${XDG_DATA_HOME:-$HOME/.local/share}"`.
 
-Install the binary in a directory on the GNOME session’s `PATH`, then place the desktop entry in the applications directory. This example uses `~/.local/bin`.
-
-```sh
-cargo build --release --locked
-install -Dm755 target/release/scopefield "$HOME/.local/bin/scopefield"
-install -Dm644 data/io.github.michaelbrylevskii.Scopefield.desktop \
-  "${XDG_DATA_HOME:-$HOME/.local/share}/applications/io.github.michaelbrylevskii.Scopefield.desktop"
-```
-
-Developer documentation is [available in Russian](docs/README.md).
+[Developer documentation in Russian](docs/README.md) · [MIT license](LICENSE)

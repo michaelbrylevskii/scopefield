@@ -1,0 +1,235 @@
+name: Checks, packages and release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Check version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Read the application version
+        id: version
+        run: |
+          version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+            test -s ".github/release-notes/$GITHUB_REF_NAME.md"
+            grep -Fq "<release version=\"$version\"" data/*.metainfo.xml
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  desktop:
+    name: Ubuntu checks, DEB and AppImage (${{ matrix.arch }})
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x86_64, runner: ubuntu-24.04}
+          - {arch: aarch64, runner: ubuntu-24.04-arm}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev linux-libc-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+            gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-pulseaudio \
+            desktop-file-utils appstream dbus-x11 xvfb xauth
+          rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy
+          rustup override set 1.99.0
+      - name: Check the application and desktop metadata
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          GTK_A11Y=none GSK_RENDERER=cairo GSETTINGS_BACKEND=memory \
+            xvfb-run -a dbus-run-session -- cargo test --locked -- --ignored
+          desktop-file-validate data/*.desktop
+          appstreamcli validate --no-net data/*.metainfo.xml
+      - name: Build and verify DEB and AppImage
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+        run: |
+          cargo build --release --locked
+          bash packaging/deb.sh "$VERSION" "$PWD/dist"
+          sudo apt-get install -y "$PWD"/dist/*.deb
+          test "$(scopefield --version)" = "Scopefield $VERSION"
+          bash packaging/appimage.sh "$VERSION" "$PWD/dist"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+        with:
+          name: ubuntu-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  rpm:
+    name: Fedora RPM (${{ matrix.arch }})
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x86_64, runner: ubuntu-24.04}
+          - {arch: aarch64, runner: ubuntu-24.04-arm}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build and verify the Fedora package
+        run: |
+          docker run --rm -e VERSION -v "$PWD:/work" -w /work registry.fedoraproject.org/fedora:44 \
+            bash -euo pipefail -c '
+              dnf install -y cargo rustc clang-devel gcc pkgconf-pkg-config kernel-headers \
+                gtk4-devel libadwaita-devel gstreamer1-devel gstreamer1-plugins-base-devel rpm-build
+              cargo build --release --locked
+              rpmbuild -bb packaging/scopefield.spec \
+                --define "_topdir /tmp/rpmbuild" \
+                --define "scopefield_version $VERSION" \
+                --define "scopefield_source $PWD"
+              mkdir -p dist
+              cp /tmp/rpmbuild/RPMS/*/scopefield-*.rpm dist/
+              dnf install -y dist/*.rpm
+              test "$(scopefield --version)" = "Scopefield $VERSION"
+            '
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: fedora-${{ matrix.arch }}
+          path: dist/*.rpm
+          if-no-files-found: error
+
+  flatpak:
+    name: Flatpak (${{ matrix.arch }})
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x86_64, runner: ubuntu-24.04}
+          - {arch: aarch64, runner: ubuntu-24.04-arm}
+    env:
+      APP_ID: io.github.michaelbrylevskii.Scopefield
+      ARCH: ${{ matrix.arch }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Flatpak tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder dbus-x11
+          if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          rustup toolchain install 1.99.0 --profile minimal
+          rustup override set 1.99.0
+      - name: Vendor locked Rust dependencies
+        run: |
+          mkdir -p "$RUNNER_TEMP/flatpak/source/.cargo"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/flatpak/source"
+          cp "packaging/$APP_ID.json" "$RUNNER_TEMP/flatpak/"
+          cd "$RUNNER_TEMP/flatpak/source"
+          cargo vendor --locked vendor > .cargo/config.toml
+      - name: Build and verify the Flatpak bundle
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cd "$RUNNER_TEMP/flatpak"
+          flatpak-builder --user --force-clean --disable-rofiles-fuse --install-deps-from=flathub \
+            --repo=repo --arch="$ARCH" build "$APP_ID.json"
+          bundle="$GITHUB_WORKSPACE/dist/Scopefield-$VERSION-$ARCH.flatpak"
+          flatpak build-bundle --arch="$ARCH" --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+            repo "$bundle" "$APP_ID" master
+          flatpak install --user --noninteractive --bundle "$bundle"
+          test "$(dbus-run-session -- flatpak run "$APP_ID" --version)" = "Scopefield $VERSION"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: flatpak-${{ matrix.arch }}
+          path: dist/*.flatpak
+          if-no-files-found: error
+
+  release:
+    name: Verify release assets and publish
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+    needs: [version, desktop, rpm, flatpak]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Verify all eight packages and create checksums
+        working-directory: dist
+        run: |
+          shopt -s nullglob
+          packages=(*)
+          test "${#packages[@]}" = 8
+          for arch in x86_64 aarch64; do
+            test -s "Scopefield-$VERSION-$arch.AppImage"
+            test -s "Scopefield-$VERSION-$arch.flatpak"
+            rpm=(scopefield-"$VERSION"-*."$arch".rpm)
+            test "${#rpm[@]}" = 1
+            test -s "${rpm[0]}"
+          done
+          for arch in amd64 arm64; do
+            test -s "scopefield-$VERSION-$arch.deb"
+          done
+          sha256sum -- "${packages[@]}" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: github.ref_type != 'tag'
+        with:
+          name: release-checksums
+          path: dist/SHA256SUMS
+          if-no-files-found: error
+      - name: Publish the tagged release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          state=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)
+          case "$state" in
+            false) exit 0 ;;
+            true) ;;
+            "") gh release create "$tag" --verify-tag --draft --title "Scopefield $VERSION" \
+                  --notes-file ".github/release-notes/$tag.md" ;;
+          esac
+          gh release upload "$tag" dist/* --clobber
+          gh release edit "$tag" --draft=false --latest
