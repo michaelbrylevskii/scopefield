@@ -135,6 +135,10 @@ pub fn tr(message: &'static str) -> &'static str {
         "Cancel" => "Отмена",
         "Start or stop recording" => "Начать или остановить запись",
         "Record while held" => "Записывать, пока кнопка нажата",
+        "Photo delay" => "Задержка снимка",
+        "2 seconds" => "2 секунды",
+        "5 seconds" => "5 секунд",
+        "Cancel delayed photo (Ctrl+S)" => "Отменить снимок с задержкой (Ctrl+S)",
         "Default" => "По умолчанию",
         _ => message,
     }

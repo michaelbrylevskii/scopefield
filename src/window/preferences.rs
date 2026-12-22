@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     i18n::tr,
     output::{FileTarget, Media},
-    settings::{Language, Naming, Theme},
+    settings::{Language, Naming, PhotoDelay, Theme},
 };
 
 pub(super) struct Preferences {
@@ -10,6 +10,7 @@ pub(super) struct Preferences {
     theme: adw::ComboRow,
     language: adw::ComboRow,
     naming: adw::ComboRow,
+    photo_delay: adw::ComboRow,
     prefix: adw::EntryRow,
     photo_folder: adw::ActionRow,
     video_folder: adw::ActionRow,
@@ -27,6 +28,11 @@ pub(super) struct Preferences {
 const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
 const LANGUAGES: [Language; 3] = [Language::System, Language::English, Language::Russian];
 const NAMES: [Naming; 3] = [Naming::Date, Naming::Profile, Naming::Counter];
+const PHOTO_DELAYS: [PhotoDelay; 3] = [
+    PhotoDelay::Off,
+    PhotoDelay::TwoSeconds,
+    PhotoDelay::FiveSeconds,
+];
 
 impl Preferences {
     pub(super) fn new(settings: &Settings) -> Self {
@@ -62,6 +68,12 @@ impl Preferences {
             position(&NAMES, Some(settings.naming)),
         );
         output.add(&naming);
+        let photo_delay = choice(
+            tr("Photo delay"),
+            &[tr("Off"), tr("2 seconds"), tr("5 seconds")],
+            position(&PHOTO_DELAYS, Some(settings.photo_delay)),
+        );
+        output.add(&photo_delay);
         let prefix = adw::EntryRow::builder()
             .title(tr("File prefix"))
             .text(&settings.prefix)
@@ -96,6 +108,7 @@ impl Preferences {
             theme,
             language,
             naming,
+            photo_delay,
             prefix,
             photo_folder,
             video_folder,
@@ -154,6 +167,15 @@ impl Preferences {
                 && let Some(naming) = selected(row, &NAMES)
             {
                 window.mutate_settings(|settings| settings.naming = naming);
+            }
+        });
+        let weak = Rc::downgrade(window);
+        self.photo_delay.connect_selected_notify(move |row| {
+            if let Some(window) = weak.upgrade()
+                && let Some(delay) = selected(row, &PHOTO_DELAYS)
+            {
+                window.cancel_delayed_photo();
+                window.mutate_settings(|settings| settings.photo_delay = delay);
             }
         });
         let weak = Rc::downgrade(window);

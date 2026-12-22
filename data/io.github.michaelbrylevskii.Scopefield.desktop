@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Scopefield
+Comment=View and capture images from a USB microscope
+Comment[ru]=Просмотр и съёмка с USB-микроскопа
+Exec=scopefield
+TryExec=scopefield
+Icon=camera-web
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=microscope;camera;photo;video;UVC;
+Keywords[ru]=микроскоп;камера;фото;видео;UVC;
+StartupNotify=true

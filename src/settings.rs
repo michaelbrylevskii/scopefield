@@ -31,6 +31,7 @@ pub struct Settings {
     pub photos: Option<PathBuf>,
     pub videos: Option<PathBuf>,
     pub naming: Naming,
+    pub photo_delay: PhotoDelay,
     pub prefix: String,
 }
 
@@ -47,6 +48,7 @@ impl Default for Settings {
             photos: None,
             videos: None,
             naming: Naming::Date,
+            photo_delay: PhotoDelay::Off,
             prefix: "Scopefield".into(),
         }
     }
@@ -126,6 +128,23 @@ pub enum Naming {
     Counter,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub enum PhotoDelay {
+    Off,
+    TwoSeconds,
+    FiveSeconds,
+}
+
+impl PhotoDelay {
+    pub fn seconds(self) -> u64 {
+        match self {
+            Self::Off => 0,
+            Self::TwoSeconds => 2,
+            Self::FiveSeconds => 5,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,6 +173,7 @@ mod tests {
         settings.photos = Some(dir.path().join("photos"));
         settings.language = Language::Russian;
         settings.theme = Theme::Dark;
+        settings.photo_delay = PhotoDelay::TwoSeconds;
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), settings);
     }

@@ -1,4 +1,5 @@
 mod image;
+mod photo;
 mod preferences;
 mod shutter;
 mod video;
@@ -7,7 +8,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::BTreeSet,
     rc::{Rc, Weak},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use adw::prelude::*;
@@ -18,7 +19,7 @@ use crate::{
     camera::{Camera, Mode, Pixel, Rate, rate_value},
     capture::Capture,
     i18n::{self, tr},
-    output::{self, FileTarget, Media},
+    output::{FileTarget, Media},
     recording::Recording,
     settings::Settings,
 };
@@ -58,6 +59,8 @@ struct Window {
     status: adw::StatusPage,
     retry: gtk::Button,
     take_photo: gtk::Button,
+    photo_countdown: gtk::Label,
+    photo_deadline: Cell<Option<Instant>>,
     record: gtk::Button,
     timer: gtk::Label,
     recording: RefCell<Option<Recording>>,
@@ -147,6 +150,7 @@ pub fn show(app: &adw::Application, test_source: bool) {
     preferences_button.connect_clicked(move |button| {
         let in_settings = capture_view.visible_child_name().as_deref() == Some("settings");
         capture_view.set_visible_child_name(if in_settings { "capture" } else { "settings" });
+        sidebar_toggle.set_visible(in_settings);
         button.set_icon_name(if in_settings {
             "emblem-system-symbolic"
         } else {
@@ -163,6 +167,7 @@ pub fn show(app: &adw::Application, test_source: bool) {
         adw::BreakpointCondition::parse("max-width: 760sp").expect("valid breakpoint"),
     );
     breakpoint.add_setter(&split, "collapsed", Some(&true.to_value()));
+    breakpoint.add_setter(&split, "show-sidebar", Some(&false.to_value()));
     owner.add_breakpoint(breakpoint);
 
     let camera = adw::ComboRow::builder().title(tr("Camera")).build();
@@ -205,6 +210,16 @@ pub fn show(app: &adw::Application, test_source: bool) {
         .build();
     status.set_child(Some(&retry));
     preview.add_overlay(&status);
+    let photo_countdown = gtk::Label::builder()
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Start)
+        .margin_top(24)
+        .width_request(56)
+        .height_request(56)
+        .css_classes(["osd", "title-1", "pill"])
+        .visible(false)
+        .build();
+    preview.add_overlay(&photo_countdown);
 
     let take_photo = gtk::Button::builder()
         .icon_name("camera-photo-symbolic")
@@ -260,6 +275,8 @@ pub fn show(app: &adw::Application, test_source: bool) {
         status,
         retry,
         take_photo,
+        photo_countdown,
+        photo_deadline: Cell::new(None),
         record,
         timer,
         recording: RefCell::default(),
@@ -581,21 +598,26 @@ impl Window {
                 };
                 match message.view() {
                     gst::MessageView::Error(error) => {
-                        window.finish_recording();
-                        window.show_status("Camera unavailable", &error.error().to_string());
+                        window.stream_failed("Camera unavailable", error.error().to_string());
                     }
                     gst::MessageView::Eos(_) => {
-                        window.finish_recording();
-                        window.show_status(
+                        window.stream_failed(
                             "Camera stopped",
-                            tr("Reconnect the camera or select another mode."),
+                            tr("Reconnect the camera or select another mode.").into(),
                         );
                     }
                     _ => {}
                 }
                 glib::ControlFlow::Continue
             })?;
-            capture.pipeline.set_state(gst::State::Playing)?;
+            if let Err(error) = capture.pipeline.set_state(gst::State::Playing) {
+                if let Some(message) = bus.pop_filtered(&[gst::MessageType::Error])
+                    && let gst::MessageView::Error(detail) = message.view()
+                {
+                    return Err(anyhow::anyhow!("{}", detail.error()));
+                }
+                return Err(error.into());
+            }
             Ok(Session {
                 _watch: watch,
                 capture,
@@ -608,7 +630,10 @@ impl Window {
                 *self.session.borrow_mut() = Some(session);
                 self.wait_for_frame();
             }
-            Err(error) => self.show_status("Could not start camera", &format!("{error:#}")),
+            Err(error) => {
+                self.stop();
+                self.show_status("Could not start camera", &format!("{error:#}"));
+            }
         }
     }
 
@@ -648,6 +673,7 @@ impl Window {
                 return glib::ControlFlow::Break;
             }
             if started.elapsed() > Duration::from_secs(8) {
+                window.stop();
                 window.show_status(
                     "No frames received",
                     tr("Try reconnecting the camera or choosing another mode."),
@@ -658,7 +684,32 @@ impl Window {
         });
     }
 
+    fn stream_failed(self: &Rc<Self>, title: &'static str, detail: String) {
+        self.finish_recording();
+        self.show_status(title, &detail);
+        let frames = self
+            .session
+            .borrow()
+            .as_ref()
+            .map(|session| session.capture.frames.clone());
+        let weak = Rc::downgrade(self);
+        // Release the pipeline after its current bus callback has returned.
+        glib::idle_add_local_once(move || {
+            if let Some(window) = weak.upgrade() {
+                let current = window
+                    .session
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|session| frames.as_ref() == Some(&session.capture.frames));
+                if current {
+                    window.stop();
+                }
+            }
+        });
+    }
+
     fn stop(&self) {
+        self.cancel_delayed_photo();
         self.clear_image_controls();
         self.session.borrow_mut().take();
         self.picture.set_paintable(None::<&gtk::gdk::Paintable>);
@@ -667,6 +718,7 @@ impl Window {
     }
 
     fn show_status(&self, title: &'static str, description: &str) {
+        self.cancel_delayed_photo();
         self.awaiting_frame.set(false);
         self.retry.set_visible(
             self.camera.selected() != gtk::INVALID_LIST_POSITION && title != "Starting camera…",
@@ -676,57 +728,6 @@ impl Window {
         self.status.set_visible(true);
         self.take_photo.set_sensitive(false);
         self.update_recording_controls();
-    }
-
-    fn photo(self: &Rc<Self>) {
-        if !self.take_photo.is_sensitive() || self.saving.get() {
-            return;
-        }
-        let sample = self.session.borrow().as_ref().and_then(|session| {
-            session
-                .capture
-                .frames
-                .property::<Option<gst::Sample>>("last-sample")
-        });
-        let Some(sample) = sample else {
-            self.overlay
-                .add_toast(adw::Toast::new(tr("Waiting for a camera frame")));
-            return;
-        };
-        let target = match FileTarget::new(&self.settings.borrow(), Media::Photo) {
-            Ok(target) => target,
-            Err(error) => {
-                self.toast(&format!("{} · {error:#}", tr("Photo could not be saved")));
-                return;
-            }
-        };
-        self.saving.set(true);
-        self.take_photo.set_sensitive(false);
-        let hold = self
-            .owner
-            .upgrade()
-            .and_then(|window| window.application())
-            .map(|app| app.hold());
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let _hold = hold;
-            let result = gio::spawn_blocking(move || output::save_photo(&sample, &target)).await;
-            let Some(window) = weak.upgrade() else {
-                return;
-            };
-            window.saving.set(false);
-            window.take_photo.set_sensitive(!window.status.is_visible());
-            let message = match result {
-                Ok(Ok(path)) => format!(
-                    "{} {}",
-                    tr("Saved"),
-                    path.file_name().unwrap_or_default().to_string_lossy()
-                ),
-                Ok(Err(error)) => format!("{} · {error:#}", tr("Photo could not be saved")),
-                Err(_) => tr("Photo could not be saved").into(),
-            };
-            window.overlay.add_toast(adw::Toast::new(&message));
-        });
     }
 
     fn apply_profile(self: &Rc<Self>) {

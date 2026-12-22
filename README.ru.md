@@ -25,4 +25,15 @@ cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
+## Установка в меню GNOME
+
+Установи программу в каталог из `PATH` сеанса GNOME и добавь ярлык. В примере используется `~/.local/bin`.
+
+```sh
+cargo build --release --locked
+install -Dm755 target/release/scopefield "$HOME/.local/bin/scopefield"
+install -Dm644 data/io.github.michaelbrylevskii.Scopefield.desktop \
+  "${XDG_DATA_HOME:-$HOME/.local/share}/applications/io.github.michaelbrylevskii.Scopefield.desktop"
+```
+
 [Документация разработки](docs/README.md)

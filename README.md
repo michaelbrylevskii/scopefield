@@ -25,4 +25,15 @@ cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
+## Install the GNOME launcher
+
+Install the binary in a directory on the GNOME session’s `PATH`, then place the desktop entry in the applications directory. This example uses `~/.local/bin`.
+
+```sh
+cargo build --release --locked
+install -Dm755 target/release/scopefield "$HOME/.local/bin/scopefield"
+install -Dm644 data/io.github.michaelbrylevskii.Scopefield.desktop \
+  "${XDG_DATA_HOME:-$HOME/.local/share}/applications/io.github.michaelbrylevskii.Scopefield.desktop"
+```
+
 Developer documentation is [available in Russian](docs/README.md).
