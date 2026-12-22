@@ -141,6 +141,12 @@ fn build_window(
         .css_classes(["capture-header"])
         .build();
     toolbar.add_top_bar(&header);
+    let header_controls = gtk::Box::builder()
+        .spacing(6)
+        .valign(gtk::Align::Center)
+        .build();
+    header.pack_end(&header_controls);
+
     let split = adw::OverlaySplitView::builder()
         .sidebar_position(gtk::PackType::End)
         .min_sidebar_width(258.)
@@ -148,20 +154,6 @@ fn build_window(
         .sidebar_width_fraction(0.32)
         .show_sidebar(true)
         .build();
-    let floating_header = header.downgrade();
-    let update_header = move |split: &adw::OverlaySplitView| {
-        if let Some(header) = floating_header.upgrade() {
-            if split.shows_sidebar() {
-                header.remove_css_class("over-preview");
-            } else {
-                header.add_css_class("over-preview");
-            }
-        }
-    };
-    update_header(&split);
-    split.connect_show_sidebar_notify(update_header);
-
-    toolbar.set_content(Some(&split));
 
     let sidebar_toggle = gtk::ToggleButton::builder()
         .icon_name("sidebar-show-right-symbolic")
@@ -173,7 +165,6 @@ fn build_window(
         .bidirectional()
         .sync_create()
         .build();
-    header.pack_start(&sidebar_toggle);
 
     let preferences_button = gtk::Button::builder()
         .icon_name("emblem-system-symbolic")
@@ -181,7 +172,6 @@ fn build_window(
         .tooltip_text(tr("Settings"))
         .build();
     preferences_button.update_property(&[gtk::accessible::Property::Label(tr("Settings"))]);
-    header.pack_start(&preferences_button);
     let preferences_dialog = preferences.dialog.downgrade();
     preferences_button.connect_clicked(move |button| {
         if let Some(dialog) = preferences_dialog.upgrade() {
@@ -194,7 +184,29 @@ fn build_window(
         .tooltip_text(tr("Current profile"))
         .build();
     profiles.update_property(&[gtk::accessible::Property::Label(tr("Current profile"))]);
-    header.pack_start(&profiles);
+    header_controls.append(&profiles);
+    header_controls.append(&preferences_button);
+    header_controls.append(&sidebar_toggle);
+
+    let sidebar_toolbar = adw::ToolbarView::new();
+    let sidebar_header = adw::HeaderBar::builder().show_title(false).build();
+    sidebar_toolbar.add_top_bar(&sidebar_header);
+    let close_sidebar = gtk::Button::builder()
+        .icon_name("sidebar-show-right-symbolic")
+        .tooltip_text(tr("Hide camera settings"))
+        .build();
+    close_sidebar.update_property(&[gtk::accessible::Property::Label(tr("Hide camera settings"))]);
+    split
+        .bind_property("collapsed", &close_sidebar, "visible")
+        .sync_create()
+        .build();
+    let split_ref = split.downgrade();
+    close_sidebar.connect_clicked(move |_| {
+        if let Some(split) = split_ref.upgrade() {
+            split.set_show_sidebar(false);
+        }
+    });
+    sidebar_header.pack_start(&close_sidebar);
 
     let breakpoint = adw::Breakpoint::new(
         adw::BreakpointCondition::parse("max-width: 760sp").expect("valid breakpoint"),
@@ -224,11 +236,8 @@ fn build_window(
     page.add(&recording_panel.group);
     let shutter_panel = shutter::ShutterPanel::new();
     page.add(&shutter_panel.group);
-    toolbar
-        .bind_property("top-bar-height", &page, "margin-top")
-        .sync_create()
-        .build();
-    split.set_sidebar(Some(&page));
+    sidebar_toolbar.set_content(Some(&page));
+    split.set_sidebar(Some(&sidebar_toolbar));
 
     let preview = gtk::Overlay::new();
     preview.set_vexpand(true);
@@ -322,8 +331,9 @@ fn build_window(
     preview.add_overlay(&actions);
 
     let window_toasts = adw::ToastOverlay::new();
-    window_toasts.set_child(Some(&toolbar));
-    split.set_content(Some(&preview));
+    toolbar.set_content(Some(&preview));
+    split.set_content(Some(&toolbar));
+    window_toasts.set_child(Some(&split));
     owner.set_content(Some(&window_toasts));
 
     let window = Rc::new(Window {
@@ -958,11 +968,11 @@ mod tests {
         let owner = window.owner.upgrade().unwrap();
         let settings_button = window
             .profiles
-            .prev_sibling()
+            .next_sibling()
             .and_downcast::<gtk::Button>()
             .unwrap();
         let sidebar_toggle = settings_button
-            .prev_sibling()
+            .next_sibling()
             .and_downcast::<gtk::ToggleButton>()
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -974,10 +984,51 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(5));
         }
-        let left = |widget: &gtk::Widget| widget.compute_bounds(&owner).unwrap().x();
-        assert!(left(sidebar_toggle.upcast_ref()) < left(settings_button.upcast_ref()));
-        assert!(left(settings_button.upcast_ref()) < left(window.profiles.upcast_ref()));
-        assert!(left(window.profiles.upcast_ref()) < owner.width() as f32 / 2.);
+        let preview = window.picture.parent().unwrap();
+        let bounds = |widget: &gtk::Widget| widget.compute_bounds(&owner).unwrap();
+        let right = |widget: &gtk::Widget| {
+            let bounds = bounds(widget);
+            bounds.x() + bounds.width()
+        };
+        let assert_header_position = |docked: bool| {
+            assert!(
+                right(window.profiles.upcast_ref()) <= bounds(settings_button.upcast_ref()).x()
+            );
+            assert!(right(settings_button.upcast_ref()) <= bounds(sidebar_toggle.upcast_ref()).x());
+            let gap = right(&preview) - right(sidebar_toggle.upcast_ref());
+            let maximum_gap = if docked { 16. } else { 140. };
+            assert!(
+                (0. ..=maximum_gap).contains(&gap),
+                "preview header gap: {gap}"
+            );
+        };
+        let docked = window.split.shows_sidebar() && !window.split.is_collapsed();
+        assert_header_position(docked);
+        if docked {
+            let docked_edge = right(&preview);
+            sidebar_toggle.set_active(false);
+            let until = Instant::now() + Duration::from_secs(5);
+            while right(&preview) < right(window.split.upcast_ref()) - 1. {
+                context.iteration(false);
+                assert!(
+                    Instant::now() < until,
+                    "hiding the sidebar must expand the preview"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_header_position(false);
+            sidebar_toggle.set_active(true);
+            let until = Instant::now() + Duration::from_secs(5);
+            while (right(&preview) - docked_edge).abs() > 1. {
+                context.iteration(false);
+                assert!(
+                    Instant::now() < until,
+                    "showing the sidebar must shrink the preview"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_header_position(true);
+        }
 
         let dialog = &window.preferences.dialog;
         let frame_time = || {
@@ -1016,7 +1067,6 @@ mod tests {
             assert!(owner.visible_dialog().is_none());
         }
 
-        let preview = window.picture.parent().unwrap();
         let actions = window.take_photo.parent().unwrap();
         assert_eq!(actions.parent(), Some(preview));
         assert_eq!(window.record.parent(), Some(actions.clone()));

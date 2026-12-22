@@ -51,6 +51,7 @@ pub fn tr(message: &'static str) -> &'static str {
         "A profile already uses this name" => "Профиль с таким именем уже есть",
         "Settings" => "Настройки",
         "Camera settings" => "Настройки камеры",
+        "Hide camera settings" => "Скрыть настройки камеры",
         "Camera" => "Камера",
         "Resolution" => "Разрешение",
         "Frame rate" => "Частота кадров",

@@ -8,7 +8,7 @@ It can switch cameras and capture modes while running, and save full-resolution 
 
 Use the Photo and video section in the sidebar to choose the photo format, video container, codecs and audio input. Each profile remembers its settings. Photos default to PNG, and JPEG uses quality 90. Video defaults to WebM with VP8 and no audio.
 
-The profile picker and Settings button are on the left of the header. Settings opens a dialog over the live view for the app theme and language, capture folders, and filename patterns.
+The profile picker, Settings button, and sidebar toggle are at the top-right of the live view. Settings opens a dialog for the app theme and language, capture folders, and filename patterns.
 
 For supported USB shutter buttons, bind single, double, and long presses to photo and video actions. The app can learn the button code for a selected camera.
 

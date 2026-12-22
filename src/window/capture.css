@@ -11,7 +11,7 @@
 .capture-view .capture-header button.capture-header-control,
 .capture-view .capture-header dropdown.capture-header-control > button,
 .capture-view .capture-header windowcontrols.start > button > image,
-.capture-view .over-preview windowcontrols.end > button > image,
+.capture-view .capture-header windowcontrols.end > button > image,
 button.capture-retry {
     background: alpha(#202229, 0.92);
     color: #f5f6f8;
@@ -21,7 +21,7 @@ button.capture-retry {
 .capture-view .capture-header button.capture-header-control:hover,
 .capture-view .capture-header dropdown.capture-header-control > button:hover,
 .capture-view .capture-header windowcontrols.start > button:hover > image,
-.capture-view .over-preview windowcontrols.end > button:hover > image,
+.capture-view .capture-header windowcontrols.end > button:hover > image,
 button.capture-retry:hover {
     background: #383b43;
 }
