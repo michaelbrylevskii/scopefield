@@ -12,7 +12,7 @@ For supported USB shutter buttons, bind single, double, and long presses to phot
 
 ## Run from source
 
-Install Rust 1.92 or newer, the development packages for GTK 4.12+, Libadwaita 1.5+ and GStreamer 1.22+, and libclang plus the Linux userspace headers for the V4L2 bindings. At runtime, GStreamer needs the GTK 4 paintable sink (`gtk4paintablesink`), the Video4Linux and JPEG plugins, and the base plugins.
+Install Rust 1.92 or newer, the development packages for GTK 4.12+, Libadwaita 1.5+ and GStreamer 1.22+, and libclang plus the Linux userspace headers for the V4L2 bindings. At runtime, GStreamer needs the GTK 4 paintable sink (`gtk4paintablesink`), the Video4Linux, JPEG, VP8 and WebM plugins, and the base plugins.
 
 ```sh
 cargo run --locked

@@ -88,6 +88,14 @@ pub fn show(app: &adw::Application, test_source: bool) {
     } else {
         Settings::path()
     };
+    build_window(app, test_source, settings_path);
+}
+
+fn build_window(
+    app: &adw::Application,
+    test_source: bool,
+    settings_path: std::path::PathBuf,
+) -> Rc<Window> {
     let loaded = Settings::load(&settings_path);
     let settings_writable = loaded.is_ok();
     let settings_error = loaded.as_ref().err().map(|error| format!("{error:#}"));
@@ -309,6 +317,7 @@ pub fn show(app: &adw::Application, test_source: bool) {
         window.toast(&format!("{} · {error}", tr("Settings could not be read")));
     }
     owner.present();
+    window
 }
 
 impl Window {
@@ -510,6 +519,7 @@ impl Window {
         if current != old
             && let Some(mode) = current
         {
+            self.remember_capture(&camera, Some(mode));
             self.stop();
             self.start(&camera, mode);
         }
@@ -801,11 +811,84 @@ fn selected<T: Clone>(row: &adw::ComboRow, values: &[T]) -> Option<T> {
 }
 
 fn fill(row: &adw::ComboRow, labels: impl Iterator<Item = String>, index: Option<usize>) {
-    let list = gtk::StringList::new(&[]);
-    for label in labels {
-        list.append(&label);
+    let labels = labels.collect::<Vec<_>>();
+    let unchanged = row
+        .model()
+        .and_downcast::<gtk::StringList>()
+        .is_some_and(|list| {
+            list.n_items() as usize == labels.len()
+                && labels
+                    .iter()
+                    .enumerate()
+                    .all(|(index, label)| list.string(index as u32).as_deref() == Some(label))
+        });
+    if !unchanged {
+        let strings = labels.iter().map(String::as_str).collect::<Vec<_>>();
+        row.set_model(Some(&gtk::StringList::new(&strings)));
     }
-    row.set_model(Some(&list));
-    row.set_selected(index.map_or(gtk::INVALID_LIST_POSITION, |index| index as u32));
-    row.set_sensitive(list.n_items() > 0);
+    let selected = index.map_or(gtk::INVALID_LIST_POSITION, |index| index as u32);
+    if row.selected() != selected {
+        row.set_selected(selected);
+    }
+    row.set_sensitive(!labels.is_empty());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a GTK display and gtk4paintablesink"]
+    fn live_mode_changes_reopen_the_capture_and_persist_the_new_mode() {
+        gst::init().unwrap();
+        adw::init().unwrap();
+        let app = adw::Application::builder()
+            .application_id("io.github.michaelbrylevskii.Scopefield.Test")
+            .flags(gio::ApplicationFlags::NON_UNIQUE)
+            .build();
+        app.register(gio::Cancellable::NONE).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let settings_path = directory.path().join("settings.json");
+        let window = build_window(&app, true, settings_path.clone());
+
+        let context = glib::MainContext::default();
+        let wait_for_mode = |expected_size, expected_rate| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                context.iteration(false);
+                let ready = window
+                    .session
+                    .borrow()
+                    .as_ref()
+                    .and_then(|session| session.capture.latest())
+                    .and_then(|sample| gst_video::VideoInfo::from_caps(sample.caps()?).ok())
+                    .is_some_and(|info| {
+                        (info.width(), info.height()) == expected_size
+                            && info.fps() == expected_rate
+                    });
+                if ready && !window.status.is_visible() {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "camera status: {}",
+                    window.status.title()
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+
+        wait_for_mode((1280, 720), gst::Fraction::new(30, 1));
+        window.size.set_selected(0);
+        wait_for_mode((640, 480), gst::Fraction::new(30, 1));
+        window.rate.set_selected(0);
+        wait_for_mode((640, 480), gst::Fraction::new(15, 1));
+        let stored = Settings::load(&settings_path)
+            .unwrap()
+            .profile()
+            .mode
+            .unwrap();
+        assert_eq!((stored.size, stored.rate), ((640, 480), Some((15, 1))));
+        window.owner.upgrade().unwrap().close();
+    }
 }
