@@ -1,0 +1,24 @@
+# Scopefield
+
+[Читать по-русски](README.ru.md)
+
+Scopefield is a GNOME desktop app for USB microscopes and other Video4Linux cameras. It puts the live view and capture controls in one window.
+
+It can switch cameras and capture modes while running, and save full-resolution PNG photos. Press <kbd>Ctrl</kbd>+<kbd>S</kbd> to take a photo. By default, photos go to the system Pictures folder under `Scopefield`.
+
+## Run from source
+
+Install Rust 1.92 or newer, the development packages for GTK 4.12+, Libadwaita 1.5+ and GStreamer 1.22+, and libclang plus the Linux userspace headers for the V4L2 bindings. At runtime, GStreamer needs the GTK 4 paintable sink (`gtk4paintablesink`), the Video4Linux and JPEG plugins, and the base plugins.
+
+```sh
+cargo run --locked
+```
+
+Run with `--test-source` after `--` to use a synthetic camera.
+
+```sh
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+```
+
+Developer documentation is [available in Russian](docs/README.md).
