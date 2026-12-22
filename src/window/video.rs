@@ -130,6 +130,7 @@ impl Window {
             self.timer.set_label(tr("Saving…"));
         }
         self.profiles.set_sensitive(!recording && !finishing);
+        self.sync_shutter_panel();
         self.preferences
             .sync(&self.settings.borrow(), false, recording || finishing);
         for row in [&self.camera, &self.size, &self.rate, &self.format] {

@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
 anyhow = "1"
+evdev = "0.13"
 gst = { package = "gstreamer", version = "0.25", features = ["v1_22"] }
 gst-app = { package = "gstreamer-app", version = "0.25", features = ["v1_22"] }
 gst-video = { package = "gstreamer-video", version = "0.25", features = ["v1_22"] }

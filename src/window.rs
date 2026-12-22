@@ -1,5 +1,6 @@
 mod image;
 mod preferences;
+mod shutter;
 mod video;
 
 use std::{
@@ -66,6 +67,8 @@ struct Window {
     settings_path: std::path::PathBuf,
     settings_writable: bool,
     profiles: gtk::DropDown,
+    shutter_panel: shutter::ShutterPanel,
+    shutter: RefCell<shutter::ShutterState>,
     preferences: preferences::Preferences,
     overlay: adw::ToastOverlay,
     selection: RefCell<Selection>,
@@ -179,6 +182,8 @@ pub fn show(app: &adw::Application, test_source: bool) {
         .visible(false)
         .build();
     page.add(&image_controls);
+    let shutter_panel = shutter::ShutterPanel::new();
+    page.add(&shutter_panel.group);
     split.set_sidebar(Some(&page));
 
     let preview = gtk::Overlay::new();
@@ -264,6 +269,8 @@ pub fn show(app: &adw::Application, test_source: bool) {
         settings_path,
         settings_writable,
         profiles,
+        shutter_panel,
+        shutter: RefCell::default(),
         preferences,
         overlay,
         selection: RefCell::default(),
@@ -290,6 +297,7 @@ pub fn show(app: &adw::Application, test_source: bool) {
 impl Window {
     fn connect(self: &Rc<Self>, app: &adw::Application) {
         self.preferences.connect(self);
+        self.shutter_panel.connect(self);
         let weak = Rc::downgrade(self);
         self.profiles.connect_selected_notify(move |picker| {
             if let Some(window) = weak.upgrade().filter(|window| !window.updating.get()) {
@@ -367,6 +375,7 @@ impl Window {
                 return glib::ControlFlow::Break;
             };
             window.refresh_cameras();
+            window.refresh_shutter();
             glib::ControlFlow::Continue
         });
     }
@@ -439,6 +448,7 @@ impl Window {
         {
             self.remember_capture(camera, self.selection.borrow().active);
         }
+        self.arm_shutter(camera.as_ref());
         match (camera, result) {
             (Some(camera), Ok(_)) => {
                 if let Some(mode) = self.selection.borrow().active {
@@ -740,6 +750,9 @@ impl Window {
             let profile = settings.profile_mut();
             if profile.camera.as_ref() != Some(&camera.id) {
                 profile.controls.clear();
+                if profile.camera.is_some() {
+                    profile.shutter.button = None;
+                }
             }
             profile.camera = Some(camera.id.clone());
             profile.mode = mode;

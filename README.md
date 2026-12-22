@@ -8,6 +8,8 @@ It can switch cameras and capture modes while running, and save full-resolution 
 
 Switch capture profiles in the header. Open Settings to set the app theme and language, choose capture folders, and select a filename pattern.
 
+For supported USB shutter buttons, bind single, double, and long presses to photo and video actions. The app can learn the button code for a selected camera.
+
 ## Run from source
 
 Install Rust 1.92 or newer, the development packages for GTK 4.12+, Libadwaita 1.5+ and GStreamer 1.22+, and libclang plus the Linux userspace headers for the V4L2 bindings. At runtime, GStreamer needs the GTK 4 paintable sink (`gtk4paintablesink`), the Video4Linux and JPEG plugins, and the base plugins.

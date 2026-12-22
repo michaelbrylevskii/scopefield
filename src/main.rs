@@ -5,6 +5,7 @@ mod i18n;
 mod output;
 mod recording;
 mod settings;
+mod shutter;
 mod window;
 
 use adw::prelude::*;

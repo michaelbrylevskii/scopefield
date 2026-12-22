@@ -18,6 +18,7 @@ pub struct Profile {
     pub camera: Option<String>,
     pub mode: Option<Mode>,
     pub controls: BTreeMap<u32, i64>,
+    pub shutter: crate::shutter::Shutter,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -144,6 +145,10 @@ mod tests {
                 pixel: Pixel::Mjpeg,
             }),
             controls: BTreeMap::from([(17, 20)]),
+            shutter: crate::shutter::Shutter {
+                single: crate::shutter::Action::ToggleVideo,
+                ..crate::shutter::Shutter::default()
+            },
         });
         settings.active = 1;
         settings.photos = Some(dir.path().join("photos"));
