@@ -15,11 +15,12 @@ and support for compatible shutter buttons.
 %global debug_package %{nil}
 %install
 cd %{scopefield_source}
-bash packaging/install.sh "$PWD/target/release/scopefield" "%{buildroot}%{_prefix}"
-install -Dm644 LICENSE "%{buildroot}%{_licensedir}/scopefield/LICENSE"
+bash packaging/install.sh "$PWD/target/release/scopefield" "%{buildroot}%{_prefix}" \
+    "%{buildroot}%{_datadir}" "%{buildroot}%{_licensedir}/scopefield"
 
 %files
 %license %{_licensedir}/scopefield/LICENSE
+%license %{_licensedir}/scopefield/THIRD_PARTY_NOTICES.txt
 %{_bindir}/scopefield
 %{_datadir}/applications/io.github.michaelbrylevskii.Scopefield.desktop
 %{_datadir}/metainfo/io.github.michaelbrylevskii.Scopefield.metainfo.xml

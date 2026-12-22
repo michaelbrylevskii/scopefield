@@ -51,4 +51,4 @@ cargo clippy --locked --all-targets -- -D warnings
 
 For a local launcher, run `cargo build --release --locked`, then `sh packaging/install.sh "$PWD/target/release/scopefield" "$HOME/.local" "${XDG_DATA_HOME:-$HOME/.local/share}"`.
 
-[Developer documentation in Russian](docs/README.md) · [MIT license](LICENSE)
+[Developer documentation in Russian](docs/README.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt)

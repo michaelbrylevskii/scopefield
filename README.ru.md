@@ -51,4 +51,4 @@ cargo clippy --locked --all-targets -- -D warnings
 
 Чтобы добавить ярлык в меню GNOME, выполни `cargo build --release --locked`, затем `sh packaging/install.sh "$PWD/target/release/scopefield" "$HOME/.local" "${XDG_DATA_HOME:-$HOME/.local/share}"`.
 
-[Документация разработки](docs/README.md) · [Лицензия MIT](LICENSE)
+[Документация разработки](docs/README.md) · [Лицензия MIT](LICENSE) · [Лицензии зависимостей](THIRD_PARTY_NOTICES.txt)

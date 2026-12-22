@@ -21,7 +21,8 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 appdir="$stage/Scopefield.AppDir"
 bash packaging/install.sh "$PWD/target/release/scopefield" "$appdir/usr"
-install -Dm644 LICENSE "$appdir/usr/share/doc/scopefield/LICENSE"
+install -Dm644 packaging/appimage-runtime-notice.txt \
+    "$appdir/usr/share/licenses/scopefield/AppImage-runtime.txt"
 install -m755 packaging/AppRun "$appdir/AppRun"
 ln -s "usr/share/applications/$app_id.desktop" "$appdir/$app_id.desktop"
 ln -s "usr/share/icons/hicolor/256x256/apps/$app_id.png" "$appdir/$app_id.png"

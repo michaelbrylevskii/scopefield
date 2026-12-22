@@ -1,0 +1,16 @@
+Third-party notices for Scopefield
+
+The Rust dependencies below are listed by license text. The crate versions
+and source locations are recorded in Cargo.lock and crates.io.
+
+See https://github.com/rust-lang/rust/blob/master/COPYRIGHT-library.html
+for notices covering the Rust standard library and its bundled components.
+{{#each licenses}}
+
+{{name}} ({{id}})
+{{#each used_by}}
+- {{crate.name}} {{crate.version}} (https://crates.io/crates/{{crate.name}}/{{crate.version}})
+{{/each}}
+
+{{{text}}}
+{{/each}}

@@ -27,8 +27,7 @@
       "buildsystem": "simple",
       "build-commands": [
         "cargo build --release --frozen",
-        "bash packaging/install.sh \"$PWD/target/release/scopefield\" /app",
-        "install -Dm644 LICENSE /app/share/licenses/scopefield/LICENSE"
+        "bash packaging/install.sh \"$PWD/target/release/scopefield\" /app"
       ],
       "sources": [{"type": "dir", "path": "source"}]
     }

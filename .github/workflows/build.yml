@@ -101,12 +101,23 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Prepare the Fedora build environment
+        run: |
+          docker build --tag scopefield-fedora:44 - <<'DOCKERFILE'
+          FROM registry.fedoraproject.org/fedora:44
+          RUN dnf --setopt=timeout=20 --setopt=retries=3 --setopt=install_weak_deps=False \
+                --setopt=fedora.metalink= \
+                --setopt='fedora.baseurl=https://dl.fedoraproject.org/pub/fedora/linux/releases/$releasever/Everything/$basearch/os/' \
+                --setopt=updates.metalink= \
+                --setopt='updates.baseurl=https://dl.fedoraproject.org/pub/fedora/linux/updates/$releasever/Everything/$basearch/' \
+                install -y cargo rustc clang-devel gcc pkgconf-pkg-config kernel-headers \
+                gtk4-devel libadwaita-devel gstreamer1-devel gstreamer1-plugins-base-devel \
+                gstreamer1-plugins-good rpm-build
+          DOCKERFILE
       - name: Build and verify the Fedora package
         run: |
-          docker run --rm -e VERSION -v "$PWD:/work" -w /work registry.fedoraproject.org/fedora:44 \
+          docker run --rm -e VERSION -v "$PWD:/work" -w /work scopefield-fedora:44 \
             bash -euo pipefail -c '
-              dnf install -y cargo rustc clang-devel gcc pkgconf-pkg-config kernel-headers \
-                gtk4-devel libadwaita-devel gstreamer1-devel gstreamer1-plugins-base-devel rpm-build
               cargo build --release --locked
               rpmbuild -bb packaging/scopefield.spec \
                 --define "_topdir /tmp/rpmbuild" \
@@ -114,7 +125,7 @@ jobs:
                 --define "scopefield_source $PWD"
               mkdir -p dist
               cp /tmp/rpmbuild/RPMS/*/scopefield-*.rpm dist/
-              dnf install -y dist/*.rpm
+              rpm --install dist/*.rpm
               test "$(scopefield --version)" = "Scopefield $VERSION"
             '
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

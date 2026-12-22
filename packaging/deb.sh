@@ -7,8 +7,9 @@ arch=$(dpkg --print-architecture)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 
-bash packaging/install.sh "$PWD/target/release/scopefield" "$stage/usr"
-install -Dm644 LICENSE "$stage/usr/share/doc/scopefield/copyright"
+bash packaging/install.sh "$PWD/target/release/scopefield" "$stage/usr" \
+    "$stage/usr/share" "$stage/usr/share/doc/scopefield"
+mv "$stage/usr/share/doc/scopefield/LICENSE" "$stage/usr/share/doc/scopefield/copyright"
 mkdir -p "$stage/DEBIAN"
 cat > "$stage/DEBIAN/control" <<CONTROL
 Package: scopefield
