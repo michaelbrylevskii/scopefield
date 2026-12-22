@@ -1,6 +1,7 @@
 mod image;
 mod photo;
 mod preferences;
+mod recording_panel;
 mod shutter;
 mod video;
 
@@ -64,6 +65,7 @@ struct Window {
     record: gtk::Button,
     timer: gtk::Label,
     recording: RefCell<Option<Recording>>,
+    recording_panel: recording_panel::RecordingPanel,
     finishing: Cell<bool>,
     close_pending: Cell<bool>,
     settings: RefCell<Settings>,
@@ -246,6 +248,8 @@ fn build_window(
         .visible(false)
         .build();
     page.add(&image_controls);
+    let recording_panel = recording_panel::RecordingPanel::new(test_source);
+    page.add(&recording_panel.group);
     let shutter_panel = shutter::ShutterPanel::new();
     page.add(&shutter_panel.group);
     toolbar
@@ -361,6 +365,7 @@ fn build_window(
         record,
         timer,
         recording: RefCell::default(),
+        recording_panel,
         finishing: Cell::new(false),
         close_pending: Cell::new(false),
         settings: RefCell::new(settings),
@@ -385,6 +390,7 @@ fn build_window(
         .preferences
         .sync(&window.settings.borrow(), true, false);
     window.connect(app);
+    window.refresh_audio_inputs();
     window.selection.borrow_mut().preferred_camera =
         window.settings.borrow().profile().camera.clone();
     window.refresh_cameras();
@@ -399,6 +405,7 @@ impl Window {
     fn connect(self: &Rc<Self>, app: &adw::Application) {
         self.preferences.connect(self);
         self.shutter_panel.connect(self);
+        self.recording_panel.connect(self);
         let weak = Rc::downgrade(self);
         self.profiles.connect_selected_notify(move |picker| {
             if let Some(window) = weak.upgrade().filter(|window| !window.updating.get()) {
@@ -477,6 +484,7 @@ impl Window {
             };
             window.refresh_cameras();
             window.refresh_shutter();
+            window.refresh_audio_inputs();
             glib::ControlFlow::Continue
         });
     }
@@ -854,6 +862,7 @@ impl Window {
         let settings = self.settings.borrow();
         self.preferences
             .sync(&settings, profile_changed, self.camera_locked());
+        self.sync_recording_panel();
         if self.settings_writable
             && let Err(error) = settings.save(&self.settings_path)
         {
@@ -918,6 +927,7 @@ fn fill(row: &adw::ComboRow, labels: impl Iterator<Item = String>, index: Option
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::recording::options::{AudioCodec, AudioInput, Container, Options, VideoCodec};
 
     #[test]
     #[ignore = "requires a GTK display and gtk4paintablesink"]
@@ -982,6 +992,52 @@ mod tests {
             .unwrap();
         assert_eq!((stored.size, stored.rate), ((640, 480), Some((15, 1))));
 
+        let panel = &window.recording_panel;
+        let select_label = |row: &adw::ComboRow, label: &str| {
+            let model = row.model().and_downcast::<gtk::StringList>().unwrap();
+            let index = (0..model.n_items())
+                .find(|index| model.string(*index).as_deref() == Some(label))
+                .unwrap_or_else(|| panic!("Missing {label}"));
+            row.set_selected(index);
+        };
+        let mut with_sound = None;
+        if Container::Matroska.available() && AudioCodec::Opus.encoder().is_some() {
+            select_label(&panel.container, Container::Matroska.label());
+            select_label(&panel.audio, AudioCodec::Opus.label());
+            select_label(&panel.input, tr("Test tone"));
+            let input = panel.inputs.borrow().choices()[1].0.clone();
+            assert!(matches!(input, AudioInput::Device(_)));
+            let options = Options {
+                container: Container::Matroska,
+                video: VideoCodec::Vp8,
+                audio: Some(AudioCodec::Opus),
+                input,
+            };
+            let mut settings = Settings::load(&settings_path).unwrap();
+            assert_eq!(settings.profile().recording, options);
+            let mut silent = settings.profile().clone();
+            silent.name = "Silent".into();
+            silent.recording = Options::default();
+            settings.profiles.push(silent);
+            *window.settings.borrow_mut() = settings;
+            window.sync_profile_picker();
+            window.profiles.set_selected(1);
+            assert!(!panel.input.is_sensitive());
+            assert_eq!(
+                Settings::load(&settings_path).unwrap().profile().recording,
+                Options::default()
+            );
+            window.profiles.set_selected(0);
+            assert!(panel.input.is_sensitive());
+            assert_eq!(panel.input.selected(), 1);
+            assert_eq!(
+                Settings::load(&settings_path).unwrap().profile().recording,
+                options
+            );
+            wait_for_mode((640, 480), gst::Fraction::new(15, 1));
+            with_sound = Some(options);
+        }
+
         {
             let mut settings = window.settings.borrow_mut();
             settings.photos = Some(directory.path().join("photos"));
@@ -990,6 +1046,9 @@ mod tests {
         }
         window.start_recording();
         assert!(window.timer.is_visible());
+        assert!(!panel.container.is_sensitive());
+        assert!(!panel.audio.is_sensitive());
+        assert!(!panel.input.is_sensitive());
         window.photo();
 
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -1018,11 +1077,23 @@ mod tests {
         }
 
         window.finish_recording();
+        assert!(!panel.container.is_sensitive());
         let deadline = Instant::now() + Duration::from_secs(5);
         while window.finishing.get() {
             context.iteration(false);
             assert!(Instant::now() < deadline, "the test recording must finish");
             std::thread::sleep(Duration::from_millis(5));
+        }
+        if let Some(options) = with_sound {
+            assert!(panel.container.is_sensitive());
+            assert!(panel.audio.is_sensitive());
+            assert!(panel.input.is_sensitive());
+            let files = std::fs::read_dir(directory.path().join("videos"))
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .collect::<Vec<_>>();
+            assert_eq!(files.len(), 1);
+            assert_eq!(files[0].extension().unwrap(), options.container.extension());
         }
         window.owner.upgrade().unwrap().close();
     }

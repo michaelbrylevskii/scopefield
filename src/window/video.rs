@@ -14,8 +14,15 @@ impl Window {
             let sample = capture
                 .latest()
                 .ok_or_else(|| anyhow::anyhow!("Waiting for a camera frame"))?;
-            let target = FileTarget::new(&self.settings.borrow(), Media::Video)?;
-            Recording::start(&capture.feed, &sample, target)
+            let settings = self.settings.borrow();
+            let target = FileTarget::new(&settings, Media::Video)?;
+            Recording::start(
+                &capture.feed,
+                &sample,
+                target,
+                &settings.profile().recording,
+                &self.recording_panel.inputs.borrow(),
+            )
         })();
         match result {
             Ok(recording) => {
@@ -130,6 +137,7 @@ impl Window {
             self.timer.set_label(tr("Saving…"));
         }
         self.profiles.set_sensitive(!recording && !finishing);
+        self.sync_recording_panel();
         self.sync_shutter_panel();
         self.preferences
             .sync(&self.settings.borrow(), false, recording || finishing);

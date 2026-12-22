@@ -19,6 +19,7 @@ pub struct Profile {
     pub mode: Option<Mode>,
     pub controls: BTreeMap<u32, i64>,
     pub shutter: crate::shutter::Shutter,
+    pub recording: crate::recording::options::Options,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -168,6 +169,12 @@ mod tests {
                 single: crate::shutter::Action::ToggleVideo,
                 ..crate::shutter::Shutter::default()
             },
+            recording: crate::recording::options::Options {
+                container: crate::recording::options::Container::Mp4,
+                video: crate::recording::options::VideoCodec::H264,
+                audio: Some(crate::recording::options::AudioCodec::Aac),
+                input: crate::recording::options::AudioInput::Device("audio-id".into()),
+            },
         });
         settings.active = 1;
         settings.photos = Some(dir.path().join("photos"));
@@ -184,5 +191,9 @@ mod tests {
         let path = dir.path().join("settings.json");
         fs::write(&path, r#"{"active":10,"profiles":[]}"#).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), Settings::default());
+        fs::write(&path, r#"{"profiles":[{"name":"Old profile"}]}"#).unwrap();
+        let old = Settings::load(&path).unwrap();
+        assert_eq!(old.profile().name, "Old profile");
+        assert_eq!(old.profile().recording, Default::default());
     }
 }

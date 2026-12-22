@@ -12,10 +12,10 @@ pub enum Media {
 }
 
 impl Media {
-    pub fn extension(self) -> &'static str {
+    fn extension(self, settings: &Settings) -> &'static str {
         match self {
             Self::Photo => "png",
-            Self::Video => "webm",
+            Self::Video => settings.profile().recording.container.extension(),
         }
     }
 
@@ -54,7 +54,7 @@ impl FileTarget {
         Ok(Self {
             directory: media.directory(settings),
             stem,
-            extension: media.extension(),
+            extension: media.extension(settings),
             numbered: settings.naming == Naming::Counter,
         })
     }
@@ -97,11 +97,11 @@ impl FileTarget {
     }
 
     #[cfg(test)]
-    pub fn test(directory: &std::path::Path, stem: &str, media: Media) -> Self {
+    fn test(directory: &std::path::Path, stem: &str, media: Media) -> Self {
         Self {
             directory: directory.to_owned(),
             stem: stem.into(),
-            extension: media.extension(),
+            extension: media.extension(&Settings::default()),
             numbered: false,
         }
     }

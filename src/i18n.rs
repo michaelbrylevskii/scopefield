@@ -63,6 +63,23 @@ pub fn tr(message: &'static str) -> &'static str {
         "Stop recording" => "Остановить запись",
         "Stop recording (Ctrl+R)" => "Остановить запись (Ctrl+R)",
         "Record video" => "Записать видео",
+        "Recording" => "Запись",
+        "Video format" => "Формат видео",
+        "Video codec" => "Видеокодек",
+        "Audio codec" => "Аудиокодек",
+        "Audio input" => "Аудиовход",
+        "No audio" => "Без звука",
+        "System default input" => "Системный по умолчанию",
+        "Saved audio input" => "Сохранённый аудиовход",
+        "Test tone" => "Тестовый тон",
+        "Unavailable" => "недоступно",
+        "Unavailable container" => "Формат видео недоступен",
+        "Unavailable video codec" => "Видеокодек недоступен",
+        "Unavailable audio codec" => "Аудиокодек недоступен",
+        "Choose an available audio input or turn audio off" => {
+            "Выбери доступный аудиовход или отключи звук"
+        }
+        "The audio recorder did not start" => "Аудиозапись не запустилась",
         "No supported capture modes" => "Нет поддерживаемых режимов захвата",
         "Try another camera." => "Выбери другую камеру.",
         "Could not open camera" => "Не удалось открыть камеру",
