@@ -73,7 +73,9 @@ struct Window {
     shutter_panel: shutter::ShutterPanel,
     shutter: RefCell<shutter::ShutterState>,
     preferences: preferences::Preferences,
-    overlay: adw::ToastOverlay,
+    split: adw::OverlaySplitView,
+    preview_toasts: adw::ToastOverlay,
+    window_toasts: adw::ToastOverlay,
     selection: RefCell<Selection>,
     session: RefCell<Option<Session>>,
     updating: Cell<bool>,
@@ -319,22 +321,28 @@ fn build_window(
         .visible(false)
         .build();
 
+    let preview_toasts = adw::ToastOverlay::new();
+    preview_toasts.add_css_class("capture-toasts");
+    preview_toasts.set_valign(gtk::Align::Center);
+
     let actions = gtk::Box::builder()
         .spacing(10)
         .halign(gtk::Align::End)
         .valign(gtk::Align::End)
+        .margin_start(18)
         .margin_end(18)
         .margin_bottom(18)
         .build();
+    actions.append(&preview_toasts);
     actions.append(&timer);
     actions.append(&take_photo);
     actions.append(&record);
     preview.add_overlay(&actions);
 
-    let overlay = adw::ToastOverlay::new();
-    overlay.set_child(Some(&toolbar));
+    let window_toasts = adw::ToastOverlay::new();
+    window_toasts.set_child(Some(&toolbar));
     split.set_content(Some(&preview));
-    owner.set_content(Some(&overlay));
+    owner.set_content(Some(&window_toasts));
 
     let window = Rc::new(Window {
         owner: owner.downgrade(),
@@ -362,7 +370,9 @@ fn build_window(
         shutter_panel,
         shutter: RefCell::default(),
         preferences,
-        overlay,
+        split,
+        preview_toasts,
+        window_toasts,
         selection: RefCell::default(),
         session: RefCell::default(),
         updating: Cell::new(false),
@@ -859,7 +869,14 @@ impl Window {
     }
 
     fn toast(&self, message: &str) {
-        self.overlay.add_toast(adw::Toast::new(message));
+        let toast = adw::Toast::new(message);
+        toast.set_use_markup(false);
+        let sidebar_covers_preview = self.split.is_collapsed() && self.split.shows_sidebar();
+        if self.preview_toasts.is_mapped() && !sidebar_covers_preview {
+            self.preview_toasts.add_toast(toast);
+        } else {
+            self.window_toasts.add_toast(toast);
+        }
     }
 }
 
@@ -964,6 +981,49 @@ mod tests {
             .mode
             .unwrap();
         assert_eq!((stored.size, stored.rate), ((640, 480), Some((15, 1))));
+
+        {
+            let mut settings = window.settings.borrow_mut();
+            settings.photos = Some(directory.path().join("photos"));
+            settings.videos = Some(directory.path().join("videos"));
+            settings.prefix = "Microscope specimen".repeat(2);
+        }
+        window.start_recording();
+        assert!(window.timer.is_visible());
+        window.photo();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            context.iteration(false);
+            let origin = gtk::graphene::Point::new(0., 0.);
+            if let Some(toast) = window.preview_toasts.first_child()
+                && toast.width() > 0
+                && window.timer.width() > 0
+                && let Some(toast_position) = toast.compute_point(&actions, &origin)
+                && let Some(timer_position) = window.timer.compute_point(&actions, &origin)
+            {
+                let toast_center = toast_position.y() + toast.height() as f32 / 2.;
+                let timer_center = timer_position.y() + window.timer.height() as f32 / 2.;
+                if (toast_center - timer_center).abs() <= 1. {
+                    assert!(toast_position.x() >= 0.);
+                    assert!(toast_position.x() + toast.width() as f32 <= timer_position.x());
+                    break;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "toast must align with the capture controls"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        window.finish_recording();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while window.finishing.get() {
+            context.iteration(false);
+            assert!(Instant::now() < deadline, "the test recording must finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         window.owner.upgrade().unwrap().close();
     }
 }

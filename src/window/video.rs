@@ -24,10 +24,7 @@ impl Window {
                 self.timer.set_label("00:00");
                 self.watch_recording(started);
             }
-            Err(error) => self.overlay.add_toast(adw::Toast::new(&format!(
-                "{} · {error:#}",
-                tr("Could not record video")
-            ))),
+            Err(error) => self.toast(&format!("{} · {error:#}", tr("Could not record video"))),
         }
         self.update_recording_controls();
     }
@@ -49,10 +46,7 @@ impl Window {
                 drop(recording);
                 window.recording.borrow_mut().take();
                 window.update_recording_controls();
-                window.overlay.add_toast(adw::Toast::new(&format!(
-                    "{} · {error:#}",
-                    tr("Recording stopped")
-                )));
+                window.toast(&format!("{} · {error:#}", tr("Recording stopped")));
                 return glib::ControlFlow::Break;
             }
             let seconds = active.started.elapsed().as_secs();
@@ -101,7 +95,7 @@ impl Window {
                 Ok(Err(error)) => format!("{} · {error:#}", tr("Video could not be saved")),
                 Err(_) => tr("Video could not be saved").into(),
             };
-            window.overlay.add_toast(adw::Toast::new(&message));
+            window.toast(&message);
         });
     }
 

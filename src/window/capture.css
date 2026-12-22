@@ -30,8 +30,8 @@ button.capture-retry:hover {
     background: #41454f;
 }
 
-.capture-view toastoverlay > toast {
-    margin-bottom: 80px;
+toastoverlay.capture-toasts > toast {
+    margin: 0;
 }
 
 .capture-status {

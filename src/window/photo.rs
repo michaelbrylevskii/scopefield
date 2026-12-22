@@ -61,8 +61,7 @@ impl Window {
                 .property::<Option<gst::Sample>>("last-sample")
         });
         let Some(sample) = sample else {
-            self.overlay
-                .add_toast(adw::Toast::new(tr("Waiting for a camera frame")));
+            self.toast(tr("Waiting for a camera frame"));
             return;
         };
         let target = match FileTarget::new(&self.settings.borrow(), Media::Photo) {
@@ -98,7 +97,7 @@ impl Window {
                 Ok(Err(error)) => format!("{} · {error:#}", tr("Photo could not be saved")),
                 Err(_) => tr("Photo could not be saved").into(),
             };
-            window.overlay.add_toast(adw::Toast::new(&message));
+            window.toast(&message);
         });
     }
 }
