@@ -1,3 +1,4 @@
+mod image;
 mod preferences;
 mod video;
 
@@ -50,6 +51,8 @@ struct Window {
     size: adw::ComboRow,
     rate: adw::ComboRow,
     format: adw::ComboRow,
+    image_controls: adw::PreferencesGroup,
+    control_rows: RefCell<Vec<gtk::Widget>>,
     picture: gtk::Picture,
     status: adw::StatusPage,
     retry: gtk::Button,
@@ -171,6 +174,11 @@ pub fn show(app: &adw::Application, test_source: bool) {
     }
     let page = adw::PreferencesPage::new();
     page.add(&group);
+    let image_controls = adw::PreferencesGroup::builder()
+        .title(tr("Image"))
+        .visible(false)
+        .build();
+    page.add(&image_controls);
     split.set_sidebar(Some(&page));
 
     let preview = gtk::Overlay::new();
@@ -241,6 +249,8 @@ pub fn show(app: &adw::Application, test_source: bool) {
         size,
         rate,
         format,
+        image_controls,
+        control_rows: RefCell::default(),
         picture,
         status,
         retry,
@@ -624,6 +634,7 @@ impl Window {
                 window.status.set_visible(false);
                 window.take_photo.set_sensitive(!window.saving.get());
                 window.update_recording_controls();
+                window.open_image_controls();
                 return glib::ControlFlow::Break;
             }
             if started.elapsed() > Duration::from_secs(8) {
@@ -638,6 +649,7 @@ impl Window {
     }
 
     fn stop(&self) {
+        self.clear_image_controls();
         self.session.borrow_mut().take();
         self.picture.set_paintable(None::<&gtk::gdk::Paintable>);
         self.take_photo.set_sensitive(false);
@@ -726,6 +738,9 @@ impl Window {
     fn remember_capture(&self, camera: &Camera, mode: Option<Mode>) {
         self.mutate_settings(|settings| {
             let profile = settings.profile_mut();
+            if profile.camera.as_ref() != Some(&camera.id) {
+                profile.controls.clear();
+            }
             profile.camera = Some(camera.id.clone());
             profile.mode = mode;
         });

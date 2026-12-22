@@ -1,5 +1,6 @@
 mod camera;
 mod capture;
+mod controls;
 mod i18n;
 mod output;
 mod recording;

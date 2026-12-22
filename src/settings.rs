@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
@@ -16,6 +17,7 @@ pub struct Profile {
     pub name: String,
     pub camera: Option<String>,
     pub mode: Option<Mode>,
+    pub controls: BTreeMap<u32, i64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -141,6 +143,7 @@ mod tests {
                 rate: Some((30_000, 1001)),
                 pixel: Pixel::Mjpeg,
             }),
+            controls: BTreeMap::from([(17, 20)]),
         });
         settings.active = 1;
         settings.photos = Some(dir.path().join("photos"));
