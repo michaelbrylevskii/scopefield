@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.michaelbrylevskii.Scopefield</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Scopefield</name>
+  <summary>Capture photos and videos from a USB microscope</summary>
+  <summary xml:lang="ru">Съёмка фото и видео с USB-микроскопа</summary>
+  <developer id="io.github.michaelbrylevskii">
+    <name>Mikhail Brylevskii</name>
+  </developer>
+  <description>
+    <p>Scopefield puts live view and capture controls for USB microscopes in one window. Choose a camera mode, adjust exposure and color, and save full-resolution photos or record video with audio.</p>
+    <p xml:lang="ru">Scopefield показывает изображение с USB-микроскопа и управление съёмкой в одном окне. Выбирай режим камеры, меняй экспозицию и цвет, сохраняй снимки в полном разрешении и записывай видео со звуком.</p>
+    <p>Profiles remember camera and capture settings. Assign photo or video actions to the shutter button on supported USB cameras.</p>
+    <p xml:lang="ru">Профили хранят настройки камеры и съёмки. Кнопке на кабеле совместимой камеры можно назначить действия для фото и видео.</p>
+  </description>
+  <launchable type="desktop-id">io.github.michaelbrylevskii.Scopefield.desktop</launchable>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <url type="homepage">https://github.com/michaelbrylevskii/scopefield</url>
+  <url type="bugtracker">https://github.com/michaelbrylevskii/scopefield/issues</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0.0" date="2026-12-22">
+      <description>
+        <p>First public release with live view, camera profiles, photo and video capture, and support for compatible USB shutter buttons.</p>
+      </description>
+    </release>
+  </releases>
+</component>

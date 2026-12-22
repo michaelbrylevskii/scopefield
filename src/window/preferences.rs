@@ -7,6 +7,8 @@ use crate::{
 
 pub(super) struct Preferences {
     pub(super) dialog: adw::PreferencesDialog,
+    #[cfg(test)]
+    pub(super) about: adw::ActionRow,
     theme: adw::ComboRow,
     language: adw::ComboRow,
     naming: adw::ComboRow,
@@ -107,9 +109,21 @@ impl Preferences {
         }
         profiles.add(&profile_actions);
         page.add(&profiles);
+
+        let app = adw::PreferencesGroup::new();
+        let about = adw::ActionRow::builder()
+            .title(tr("About Scopefield"))
+            .activatable(true)
+            .build();
+        about.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+        about.connect_activated(|row| about_dialog().present(Some(row)));
+        app.add(&about);
+        page.add(&app);
         dialog.add(&page);
         Self {
             dialog,
+            #[cfg(test)]
+            about,
             theme,
             language,
             naming,
@@ -240,6 +254,20 @@ impl Preferences {
             });
         }
     }
+}
+
+fn about_dialog() -> adw::AboutDialog {
+    adw::AboutDialog::builder()
+        .application_name("Scopefield")
+        .application_icon(crate::APP_ID)
+        .developer_name(format!("Mikhail Brylevskii · {}", tr("with Codex")))
+        .version(crate::VERSION)
+        .comments(tr("Built in collaboration with Codex"))
+        .website(env!("CARGO_PKG_REPOSITORY"))
+        .issue_url(concat!(env!("CARGO_PKG_REPOSITORY"), "/issues"))
+        .copyright("© 2026 Mikhail Brylevskii")
+        .license_type(gtk::License::MitX11)
+        .build()
 }
 
 #[derive(Clone, Copy)]

@@ -706,6 +706,9 @@ impl Window {
         })();
         match result {
             Ok(session) => {
+                if self.picture.paintable().is_none() {
+                    self.show_preview_frames(session.capture.frames.clone());
+                }
                 self.show_status("Starting camera…", "");
                 self.awaiting_frame.set(true);
                 *self.session.borrow_mut() = Some(session);
@@ -716,6 +719,37 @@ impl Window {
                 self.show_status("Could not start camera", &format!("{error:#}"));
             }
         }
+    }
+
+    fn show_preview_frames(self: &Rc<Self>, frames: gst_app::AppSink) {
+        let weak = Rc::downgrade(self);
+        let previous = RefCell::<Option<gst::Sample>>::new(None);
+        self.picture.add_tick_callback(move |picture, _| {
+            let Some(window) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if !window
+                .session
+                .borrow()
+                .as_ref()
+                .is_some_and(|session| session.capture.frames == frames)
+            {
+                return glib::ControlFlow::Break;
+            }
+            if let Some(sample) = frames.property::<Option<gst::Sample>>("last-sample")
+                && sample.buffer().map(gst::BufferRef::as_ptr)
+                    != previous
+                        .borrow()
+                        .as_deref()
+                        .and_then(gst::SampleRef::buffer)
+                        .map(gst::BufferRef::as_ptr)
+                && let Ok(texture) = crate::capture::preview_texture(&sample)
+            {
+                picture.set_paintable(Some(&texture));
+                previous.replace(Some(sample));
+            }
+            glib::ControlFlow::Continue
+        });
     }
 
     fn wait_for_frame(self: &Rc<Self>) {
@@ -923,7 +957,7 @@ mod tests {
     use crate::settings::PhotoFormat;
 
     #[test]
-    #[ignore = "requires a GTK display and gtk4paintablesink"]
+    #[ignore = "requires a GTK display"]
     fn live_mode_changes_reopen_the_capture_and_persist_the_new_mode() {
         gst::init().unwrap();
         adw::init().unwrap();
@@ -931,7 +965,10 @@ mod tests {
             .application_id("io.github.michaelbrylevskii.Scopefield.Test")
             .flags(gio::ApplicationFlags::NON_UNIQUE)
             .build();
-        app.connect_startup(|_| install_style());
+        app.connect_startup(|_| {
+            crate::install_resources();
+            install_style();
+        });
         app.register(gio::Cancellable::NONE).unwrap();
         let directory = tempfile::tempdir().unwrap();
         let settings_path = directory.path().join("settings.json");
@@ -952,7 +989,7 @@ mod tests {
                         (info.width(), info.height()) == expected_size
                             && info.fps() == expected_rate
                     });
-                if ready && !window.status.is_visible() {
+                if ready && !window.status.is_visible() && window.picture.paintable().is_some() {
                     break;
                 }
                 assert!(
@@ -1046,6 +1083,20 @@ mod tests {
             settings_button.emit_clicked();
             assert_eq!(owner.visible_dialog().as_ref(), Some(dialog.upcast_ref()));
             assert_eq!(owner.dialogs().n_items(), 1);
+            ActionRowExt::activate(&window.preferences.about);
+            let about = owner.visible_dialog().and_downcast::<adw::AboutDialog>();
+            let about = about.expect("the About row opens an About dialog");
+            assert_eq!(about.version(), crate::VERSION);
+            assert_eq!(about.website(), env!("CARGO_PKG_REPOSITORY"));
+            let icons = gtk::IconTheme::for_display(&window.picture.display());
+            assert!(icons.has_icon(&about.application_icon()));
+            assert!(about.close());
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while owner.visible_dialog().as_ref() != Some(dialog.upcast_ref()) {
+                context.iteration(false);
+                assert!(Instant::now() < deadline, "About must return to Settings");
+                std::thread::sleep(Duration::from_millis(5));
+            }
             assert!(window.picture.is_mapped());
             let before = frame_time();
             let deadline = Instant::now() + Duration::from_secs(5);

@@ -25,14 +25,15 @@ impl Capture {
         } else {
             ""
         };
-        let sink = if preview {
-            "gtk4paintablesink"
+        let preview_branch = if preview && gst::ElementFactory::find("gtk4paintablesink").is_some()
+        {
+            "stream. ! queue max-size-buffers=2 leaky=downstream ! videoconvert ! gtk4paintablesink name=preview sync=false"
         } else {
-            "fakesink"
+            ""
         };
         let pipeline = gst::parse::launch(&format!(
             "{source} ! capsfilter name=mode {decode} ! tee name=stream
-            stream. ! queue max-size-buffers=2 leaky=downstream ! videoconvert ! {sink} name=preview sync=false
+            {preview_branch}
             stream. ! queue max-size-buffers=1 leaky=downstream ! videoconvert ! video/x-raw,format=RGB
                 ! appsink name=frames max-buffers=1 drop=true sync=false"
         ))
@@ -91,6 +92,27 @@ impl Capture {
     pub fn paintable(&self) -> Option<gtk::gdk::Paintable> {
         Some(self.pipeline.by_name("preview")?.property("paintable"))
     }
+}
+
+pub fn preview_texture(sample: &gst::Sample) -> Result<gtk::gdk::MemoryTexture> {
+    let caps = sample.caps().context("The camera frame has no format")?;
+    let info = gst_video::VideoInfo::from_caps(caps)?;
+    anyhow::ensure!(info.format() == gst_video::VideoFormat::Rgb, "Expected RGB");
+    let buffer = sample.buffer().context("The camera frame is empty")?;
+    let frame = gst_video::VideoFrameRef::from_buffer_ref_readable(buffer, &info)?;
+    let stride = usize::try_from(frame.plane_stride()[0])?;
+    let pixels = frame.plane_data(0)?;
+    anyhow::ensure!(
+        stride >= info.width() as usize * 3 && pixels.len() / stride >= info.height() as usize,
+        "Invalid frame layout"
+    );
+    Ok(gtk::gdk::MemoryTexture::new(
+        i32::try_from(info.width())?,
+        i32::try_from(info.height())?,
+        gtk::gdk::MemoryFormat::R8g8b8,
+        &gtk::glib::Bytes::from(pixels),
+        stride,
+    ))
 }
 
 impl Drop for Capture {
