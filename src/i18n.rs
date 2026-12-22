@@ -60,6 +60,7 @@ pub fn tr(message: &'static str) -> &'static str {
         "Take photo (Ctrl+S)" => "Сделать фото (Ctrl+S)",
         "Take photo" => "Сделать фото",
         "Start recording (Ctrl+R)" => "Начать запись (Ctrl+R)",
+        "Stop recording" => "Остановить запись",
         "Stop recording (Ctrl+R)" => "Остановить запись (Ctrl+R)",
         "Record video" => "Записать видео",
         "No supported capture modes" => "Нет поддерживаемых режимов захвата",

@@ -1,0 +1,101 @@
+.capture-preview {
+    background-color: #15171b;
+}
+
+.capture-view headerbar.capture-header {
+    background: transparent;
+    box-shadow: none;
+}
+
+.capture-view button.capture-sidebar-toggle,
+.capture-view .over-preview button.capture-header-control,
+.capture-view .over-preview dropdown.capture-header-control > button,
+.capture-view .capture-header windowcontrols.start > button > image,
+.capture-view .over-preview windowcontrols.end > button > image,
+button.capture-retry {
+    background: alpha(#202229, 0.92);
+    color: #f5f6f8;
+}
+
+.capture-view button.capture-sidebar-toggle:hover,
+.capture-view .over-preview button.capture-header-control:hover,
+.capture-view .over-preview dropdown.capture-header-control > button:hover,
+.capture-view .capture-header windowcontrols.start > button:hover > image,
+.capture-view .over-preview windowcontrols.end > button:hover > image,
+button.capture-retry:hover {
+    background: #383b43;
+}
+
+.capture-view button.capture-sidebar-toggle:checked {
+    background: #41454f;
+}
+
+.capture-view toastoverlay > toast {
+    margin-bottom: 80px;
+}
+
+.capture-status {
+    color: #f4f5f7;
+}
+
+.capture-countdown,
+.capture-timer {
+    color: #fff;
+    background-color: alpha(#17191e, 0.92);
+    border-radius: 9999px;
+}
+
+.capture-timer {
+    padding: 7px 12px;
+}
+
+button.capture-photo,
+button.capture-record {
+    box-shadow: 0 2px 10px alpha(black, 0.35);
+}
+
+button.capture-photo {
+    background: #f7f8fa;
+    color: #202229;
+    -gtk-icon-size: 22px;
+}
+
+button.capture-photo:hover {
+    background: #fff;
+}
+
+button.capture-photo:active {
+    background: #d9dee6;
+}
+
+button.capture-record {
+    background: alpha(#202229, 0.92);
+    color: #ff6b79;
+    -gtk-icon-size: 20px;
+}
+
+button.capture-record:hover {
+    background: #383b43;
+}
+
+button.capture-record:active {
+    background: #4c505b;
+}
+
+button.capture-record.recording {
+    background: #cc3450;
+    color: #fff;
+}
+
+button.capture-record.recording:hover {
+    background: #df405c;
+}
+
+button.capture-record.recording:active {
+    background: #ac2942;
+}
+
+button.capture-photo:disabled,
+button.capture-record:disabled {
+    opacity: 0.45;
+}

@@ -82,6 +82,17 @@ struct Window {
     test_source: bool,
 }
 
+pub fn install_style() {
+    let display = gtk::gdk::Display::default().expect("GTK has a display");
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(include_str!("window/capture.css"));
+    gtk::style_context_add_provider_for_display(
+        &display,
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+}
+
 pub fn show(app: &adw::Application, test_source: bool) {
     let settings_path = if test_source {
         Settings::path().with_file_name("test-settings.json")
@@ -116,9 +127,15 @@ fn build_window(
         .default_width(1040)
         .default_height(680)
         .build();
+    owner.add_css_class("capture-view");
 
-    let toolbar = adw::ToolbarView::new();
-    let header = adw::HeaderBar::new();
+    let toolbar = adw::ToolbarView::builder()
+        .extend_content_to_top_edge(true)
+        .build();
+    let header = adw::HeaderBar::builder()
+        .show_title(false)
+        .css_classes(["capture-header"])
+        .build();
     toolbar.add_top_bar(&header);
     let split = adw::OverlaySplitView::builder()
         .sidebar_position(gtk::PackType::End)
@@ -127,6 +144,19 @@ fn build_window(
         .sidebar_width_fraction(0.32)
         .show_sidebar(true)
         .build();
+    let floating_header = header.downgrade();
+    let update_header = move |split: &adw::OverlaySplitView| {
+        if let Some(header) = floating_header.upgrade() {
+            if split.shows_sidebar() {
+                header.remove_css_class("over-preview");
+            } else {
+                header.add_css_class("over-preview");
+            }
+        }
+    };
+    update_header(&split);
+    split.connect_show_sidebar_notify(update_header);
+
     let stack = gtk::Stack::new();
     stack.add_named(&split, Some("capture"));
     stack.add_named(&preferences.page, Some("settings"));
@@ -135,6 +165,7 @@ fn build_window(
 
     let sidebar_toggle = gtk::ToggleButton::builder()
         .icon_name("sidebar-show-right-symbolic")
+        .css_classes(["capture-sidebar-toggle"])
         .tooltip_text(tr("Camera settings"))
         .build();
     split
@@ -145,20 +176,38 @@ fn build_window(
     header.pack_start(&sidebar_toggle);
 
     let profiles = gtk::DropDown::builder()
+        .css_classes(["capture-header-control"])
         .tooltip_text(tr("Current profile"))
         .build();
     profiles.update_property(&[gtk::accessible::Property::Label(tr("Current profile"))]);
     header.pack_end(&profiles);
     let preferences_button = gtk::Button::builder()
         .icon_name("emblem-system-symbolic")
+        .css_classes(["capture-header-control"])
         .tooltip_text(tr("Settings"))
         .build();
     header.pack_end(&preferences_button);
     let capture_view = stack.clone();
+    let page_toolbar = toolbar.downgrade();
+    let page_header = header.downgrade();
+    let page_window = owner.downgrade();
     preferences_button.connect_clicked(move |button| {
         let in_settings = capture_view.visible_child_name().as_deref() == Some("settings");
         capture_view.set_visible_child_name(if in_settings { "capture" } else { "settings" });
         sidebar_toggle.set_visible(in_settings);
+        if let Some(toolbar) = page_toolbar.upgrade() {
+            toolbar.set_extend_content_to_top_edge(in_settings);
+        }
+        if let Some(header) = page_header.upgrade() {
+            header.set_show_title(!in_settings);
+        }
+        if let Some(window) = page_window.upgrade() {
+            if in_settings {
+                window.add_css_class("capture-view");
+            } else {
+                window.remove_css_class("capture-view");
+            }
+        }
         button.set_icon_name(if in_settings {
             "emblem-system-symbolic"
         } else {
@@ -197,10 +246,15 @@ fn build_window(
     page.add(&image_controls);
     let shutter_panel = shutter::ShutterPanel::new();
     page.add(&shutter_panel.group);
+    toolbar
+        .bind_property("top-bar-height", &page, "margin-top")
+        .sync_create()
+        .build();
     split.set_sidebar(Some(&page));
 
     let preview = gtk::Overlay::new();
     preview.set_vexpand(true);
+    preview.add_css_class("capture-preview");
     let picture = gtk::Picture::builder()
         .can_shrink(true)
         .content_fit(gtk::ContentFit::Contain)
@@ -210,9 +264,15 @@ fn build_window(
     preview.set_child(Some(&picture));
     let status = adw::StatusPage::builder()
         .icon_name("camera-web-symbolic")
+        .css_classes(["capture-status"])
+        .build();
+    toolbar
+        .bind_property("top-bar-height", &status, "margin-top")
+        .sync_create()
         .build();
     let retry = gtk::Button::builder()
         .label(tr("Retry camera"))
+        .css_classes(["capture-retry"])
         .halign(gtk::Align::Center)
         .visible(false)
         .build();
@@ -221,11 +281,15 @@ fn build_window(
     let photo_countdown = gtk::Label::builder()
         .halign(gtk::Align::Center)
         .valign(gtk::Align::Start)
-        .margin_top(24)
-        .width_request(56)
-        .height_request(56)
-        .css_classes(["osd", "title-1", "pill"])
+        .width_request(52)
+        .height_request(52)
+        .css_classes(["capture-countdown", "title-1"])
         .visible(false)
+        .build();
+    toolbar
+        .bind_property("top-bar-height", &photo_countdown, "margin-top")
+        .transform_to(|_, height: i32| Some(height + 12))
+        .sync_create()
         .build();
     preview.add_overlay(&photo_countdown);
 
@@ -233,42 +297,43 @@ fn build_window(
         .icon_name("camera-photo-symbolic")
         .tooltip_text(tr("Take photo (Ctrl+S)"))
         .sensitive(false)
-        .css_classes(["suggested-action", "circular"])
-        .width_request(52)
-        .height_request(52)
+        .css_classes(["capture-photo", "circular"])
+        .valign(gtk::Align::Center)
+        .width_request(56)
+        .height_request(56)
         .build();
     take_photo.update_property(&[gtk::accessible::Property::Label(tr("Take photo"))]);
     let record = gtk::Button::builder()
         .icon_name("media-record-symbolic")
         .tooltip_text(tr("Start recording (Ctrl+R)"))
         .sensitive(false)
-        .css_classes(["circular"])
-        .width_request(52)
-        .height_request(52)
+        .css_classes(["capture-record", "circular"])
+        .valign(gtk::Align::Center)
+        .width_request(48)
+        .height_request(48)
         .build();
     record.update_property(&[gtk::accessible::Property::Label(tr("Record video"))]);
     let timer = gtk::Label::builder()
-        .width_chars(9)
-        .css_classes(["monospace"])
+        .valign(gtk::Align::Center)
+        .css_classes(["capture-timer", "monospace"])
         .visible(false)
         .build();
 
     let actions = gtk::Box::builder()
-        .spacing(12)
-        .halign(gtk::Align::Center)
-        .margin_top(12)
-        .margin_bottom(12)
+        .spacing(10)
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::End)
+        .margin_end(18)
+        .margin_bottom(18)
         .build();
+    actions.append(&timer);
     actions.append(&take_photo);
     actions.append(&record);
-    actions.append(&timer);
+    preview.add_overlay(&actions);
 
-    let view = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    view.append(&preview);
-    view.append(&actions);
     let overlay = adw::ToastOverlay::new();
     overlay.set_child(Some(&toolbar));
-    split.set_content(Some(&view));
+    split.set_content(Some(&preview));
     owner.set_content(Some(&overlay));
 
     let window = Rc::new(Window {
@@ -846,6 +911,7 @@ mod tests {
             .application_id("io.github.michaelbrylevskii.Scopefield.Test")
             .flags(gio::ApplicationFlags::NON_UNIQUE)
             .build();
+        app.connect_startup(|_| install_style());
         app.register(gio::Cancellable::NONE).unwrap();
         let directory = tempfile::tempdir().unwrap();
         let settings_path = directory.path().join("settings.json");
@@ -879,6 +945,15 @@ mod tests {
         };
 
         wait_for_mode((1280, 720), gst::Fraction::new(30, 1));
+        let preview = window.picture.parent().unwrap();
+        let actions = window.take_photo.parent().unwrap();
+        assert_eq!(actions.parent(), Some(preview));
+        assert_eq!(window.record.parent(), Some(actions.clone()));
+        assert_eq!(
+            (actions.halign(), actions.valign()),
+            (gtk::Align::End, gtk::Align::End)
+        );
+
         window.size.set_selected(0);
         wait_for_mode((640, 480), gst::Fraction::new(30, 1));
         window.rate.set_selected(0);

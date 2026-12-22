@@ -34,6 +34,7 @@ fn main() -> glib::ExitCode {
         }
         std::ops::ControlFlow::Continue(())
     });
+    app.connect_startup(|_| window::install_style());
     app.connect_activate(|app| {
         if let Some(window) = app.active_window() {
             window.present();

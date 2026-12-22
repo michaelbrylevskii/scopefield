@@ -109,9 +109,9 @@ impl Window {
         let recording = self.recording.borrow().is_some();
         let finishing = self.finishing.get();
         if recording {
-            self.record.add_css_class("destructive-action");
+            self.record.add_css_class("recording");
         } else {
-            self.record.remove_css_class("destructive-action");
+            self.record.remove_css_class("recording");
         }
         self.record
             .set_sensitive(recording || (!finishing && !self.status.is_visible()));
@@ -120,6 +120,12 @@ impl Window {
         } else {
             "media-record-symbolic"
         });
+        self.record
+            .update_property(&[gtk::accessible::Property::Label(tr(if recording {
+                "Stop recording"
+            } else {
+                "Record video"
+            }))]);
         self.record.set_tooltip_text(Some(tr(if recording {
             "Stop recording (Ctrl+R)"
         } else {
