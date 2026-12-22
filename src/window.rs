@@ -130,6 +130,8 @@ fn build_window(
         .title("Scopefield")
         .default_width(1040)
         .default_height(680)
+        .width_request(360)
+        .height_request(340)
         .build();
     owner.add_css_class("capture-view");
 
@@ -1090,6 +1092,15 @@ mod tests {
             assert_eq!(about.website(), env!("CARGO_PKG_REPOSITORY"));
             let icons = gtk::IconTheme::for_display(&window.picture.display());
             assert!(icons.has_icon(&about.application_icon()));
+            // Libadwaita 1.5 starts opening the dialog after its first two frame ticks.
+            let frames = about.frame_clock().unwrap();
+            let opened = frames.frame_counter() + 3;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while frames.frame_counter() < opened {
+                context.iteration(false);
+                assert!(Instant::now() < deadline, "About must receive frame ticks");
+                std::thread::sleep(Duration::from_millis(5));
+            }
             assert!(about.close());
             let deadline = Instant::now() + Duration::from_secs(5);
             while owner.visible_dialog().as_ref() != Some(dialog.upcast_ref()) {
