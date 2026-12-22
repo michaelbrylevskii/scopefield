@@ -1,56 +1,134 @@
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-};
+use std::{fs, io, path::PathBuf};
 
 use anyhow::{Context, Result};
 use gst::glib;
 
-pub fn photos_directory() -> PathBuf {
-    glib::user_special_dir(glib::UserDirectory::Pictures)
-        .unwrap_or_else(glib::home_dir)
-        .join("Scopefield")
+use crate::settings::{Naming, Settings};
+
+#[derive(Clone, Copy)]
+pub enum Media {
+    Photo,
+    Video,
 }
 
-pub fn videos_directory() -> PathBuf {
-    glib::user_special_dir(glib::UserDirectory::Videos)
-        .unwrap_or_else(glib::home_dir)
-        .join("Scopefield")
-}
-
-pub fn default_stem() -> Result<String> {
-    let stamp = glib::DateTime::now_local()?.format("%Y-%m-%d_%H-%M-%S")?;
-    Ok(format!("Scopefield_{stamp}"))
-}
-
-pub fn save_photo(sample: &gst::Sample, directory: &Path) -> Result<PathBuf> {
-    fs::create_dir_all(directory).context("Cannot create the photo folder")?;
-    let stem = default_stem()?;
-    let mut temp = tempfile::NamedTempFile::new_in(directory)?;
-    crate::capture::write_png(sample, &mut temp)?;
-    Ok(persist_unique(temp, directory, &stem, "png")?)
-}
-
-pub fn persist_unique(
-    mut temp: tempfile::NamedTempFile,
-    directory: &Path,
-    stem: &str,
-    extension: &str,
-) -> io::Result<PathBuf> {
-    for count in 1.. {
-        let name = if count == 1 {
-            format!("{stem}.{extension}")
-        } else {
-            format!("{stem}_{count}.{extension}")
-        };
-        let path = directory.join(name);
-        match temp.persist_noclobber(&path) {
-            Ok(_) => return Ok(path),
-            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => temp = error.file,
-            Err(error) => return Err(error.error),
+impl Media {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Photo => "png",
+            Self::Video => "webm",
         }
     }
-    unreachable!()
+
+    pub fn directory(self, settings: &Settings) -> PathBuf {
+        let (custom, location) = match self {
+            Self::Photo => (&settings.photos, glib::UserDirectory::Pictures),
+            Self::Video => (&settings.videos, glib::UserDirectory::Videos),
+        };
+        custom.clone().unwrap_or_else(|| {
+            glib::user_special_dir(location)
+                .unwrap_or_else(glib::home_dir)
+                .join("Scopefield")
+        })
+    }
+}
+
+pub struct FileTarget {
+    directory: PathBuf,
+    stem: String,
+    extension: &'static str,
+    numbered: bool,
+}
+
+impl FileTarget {
+    pub fn new(settings: &Settings, media: Media) -> Result<Self> {
+        let stamp = glib::DateTime::now_local()?.format("%Y-%m-%d_%H-%M-%S")?;
+        let prefix = safe_component(&settings.prefix, "Scopefield");
+        let stem = match settings.naming {
+            Naming::Date => format!("{prefix}_{stamp}"),
+            Naming::Profile => {
+                let profile = safe_component(&settings.profile().name, "Profile");
+                format!("{prefix}_{profile}_{stamp}")
+            }
+            Naming::Counter => prefix,
+        };
+        Ok(Self {
+            directory: media.directory(settings),
+            stem,
+            extension: media.extension(),
+            numbered: settings.naming == Naming::Counter,
+        })
+    }
+
+    fn filename(&self, count: u64) -> String {
+        if self.numbered || count > 1 {
+            format!("{}_{count:03}.{}", self.stem, self.extension)
+        } else {
+            format!("{}.{}", self.stem, self.extension)
+        }
+    }
+
+    pub fn preview(&self) -> String {
+        self.filename(1)
+    }
+
+    pub fn create_temp(&self) -> Result<tempfile::NamedTempFile> {
+        fs::create_dir_all(&self.directory).context("Cannot create the output folder")?;
+        Ok(tempfile::NamedTempFile::with_prefix_in(
+            ".scopefield-",
+            &self.directory,
+        )?)
+    }
+
+    pub fn commit(&self, mut temp: tempfile::NamedTempFile) -> io::Result<PathBuf> {
+        for count in 1..=u64::MAX {
+            let path = self.directory.join(self.filename(count));
+            match temp.persist_noclobber(&path) {
+                Ok(_) => return Ok(path),
+                Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+                    temp = error.file
+                }
+                Err(error) => return Err(error.error),
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "No free capture filename",
+        ))
+    }
+
+    #[cfg(test)]
+    pub fn test(directory: &std::path::Path, stem: &str, media: Media) -> Self {
+        Self {
+            directory: directory.to_owned(),
+            stem: stem.into(),
+            extension: media.extension(),
+            numbered: false,
+        }
+    }
+}
+
+pub fn save_photo(sample: &gst::Sample, target: &FileTarget) -> Result<PathBuf> {
+    let mut temp = target.create_temp()?;
+    crate::capture::write_png(sample, &mut temp)?;
+    Ok(target.commit(temp)?)
+}
+
+fn safe_component(value: &str, fallback: &str) -> String {
+    let safe = value
+        .chars()
+        .take(32)
+        .map(|ch| match ch {
+            '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*' => '_',
+            ch if ch.is_control() => '_',
+            ch => ch,
+        })
+        .collect::<String>();
+    let safe = safe.trim_matches(|ch: char| ch.is_whitespace() || ch == '.');
+    if safe.is_empty() {
+        fallback.into()
+    } else {
+        safe.into()
+    }
 }
 
 #[cfg(test)]
@@ -60,13 +138,30 @@ mod tests {
     #[test]
     fn publishing_a_file_never_replaces_an_existing_one() {
         let directory = tempfile::tempdir().unwrap();
+        let target = FileTarget::test(directory.path(), "sample", Media::Photo);
         let old = directory.path().join("sample.png");
         fs::write(&old, b"previous").unwrap();
-        let temp = tempfile::NamedTempFile::new_in(directory.path()).unwrap();
+        let temp = target.create_temp().unwrap();
         fs::write(temp.path(), b"new").unwrap();
-        let new = persist_unique(temp, directory.path(), "sample", "png").unwrap();
-        assert_eq!(new, directory.path().join("sample_2.png"));
+        let new = target.commit(temp).unwrap();
+        assert_eq!(new, directory.path().join("sample_002.png"));
         assert_eq!(fs::read(&old).unwrap(), b"previous");
         assert_eq!(fs::read(&new).unwrap(), b"new");
+    }
+
+    #[test]
+    fn filename_templates_stay_inside_the_output_folder() {
+        let mut settings = Settings {
+            prefix: "../Образец".into(),
+            naming: Naming::Counter,
+            ..Settings::default()
+        };
+        let target = FileTarget::new(&settings, Media::Photo).unwrap();
+        assert_eq!(target.preview(), "_Образец_001.png");
+        settings.naming = Naming::Profile;
+        settings.profile_mut().name = "a/b".into();
+        let target = FileTarget::new(&settings, Media::Video).unwrap();
+        assert!(target.preview().starts_with("_Образец_a_b_"));
+        assert!(target.preview().ends_with(".webm"));
     }
 }

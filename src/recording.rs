@@ -1,12 +1,13 @@
 use std::{
-    fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::Instant,
 };
 
 use anyhow::{Context, Result, anyhow};
 use gst::prelude::*;
+
+use crate::output::FileTarget;
 
 #[derive(Clone, Default)]
 pub struct Feed(Arc<Mutex<Option<Stream>>>);
@@ -62,8 +63,7 @@ pub struct Recording {
     pipeline: gst::Pipeline,
     feed: Feed,
     temp: Option<tempfile::NamedTempFile>,
-    destination: PathBuf,
-    stem: String,
+    target: FileTarget,
 }
 
 pub struct SavedRecording {
@@ -72,14 +72,8 @@ pub struct SavedRecording {
 }
 
 impl Recording {
-    pub fn start(
-        feed: &Feed,
-        first: &gst::Sample,
-        destination: &Path,
-        stem: String,
-    ) -> Result<Self> {
-        fs::create_dir_all(destination).context("Cannot create the video folder")?;
-        let temp = tempfile::NamedTempFile::with_prefix_in(".scopefield-", destination)?;
+    pub fn start(feed: &Feed, first: &gst::Sample, target: FileTarget) -> Result<Self> {
+        let temp = target.create_temp()?;
         let pipeline = gst::parse::launch(
             "appsrc name=input format=time is-live=true block=false max-buffers=6
             ! videoconvert ! video/x-raw,format=I420 ! vp8enc deadline=1 cpu-used=8 threads=4
@@ -111,8 +105,7 @@ impl Recording {
             pipeline,
             feed: feed.clone(),
             temp: Some(temp),
-            destination: destination.into(),
-            stem,
+            target,
         };
         recording.pipeline.set_state(gst::State::Playing)?;
         let mut stream = Stream {
@@ -159,12 +152,9 @@ impl Recording {
             return Err(anyhow!("{}", error.error()));
         }
         self.pipeline.set_state(gst::State::Null)?;
-        let path = crate::output::persist_unique(
-            self.temp.take().expect("recording has a temporary file"),
-            &self.destination,
-            &self.stem,
-            "webm",
-        )?;
+        let path = self
+            .target
+            .commit(self.temp.take().expect("recording has a temporary file"))?;
         Ok(SavedRecording {
             path,
             dropped: stream.dropped,
@@ -191,13 +181,8 @@ mod tests {
         let capture = Capture::new(&camera, camera.modes().unwrap()[0], false).unwrap();
         capture.pipeline.set_state(gst::State::Playing).unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let recording = Recording::start(
-            &capture.feed,
-            &capture.wait_for_frame(),
-            dir.path(),
-            "clip".into(),
-        )
-        .unwrap();
+        let target = FileTarget::test(dir.path(), "clip", crate::output::Media::Video);
+        let recording = Recording::start(&capture.feed, &capture.wait_for_frame(), target).unwrap();
         let mut bytes = Vec::new();
         crate::capture::write_png(&capture.wait_for_frame(), &mut bytes).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(250));

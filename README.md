@@ -6,6 +6,8 @@ Scopefield is a GNOME desktop app for USB microscopes and other Video4Linux came
 
 It can switch cameras and capture modes while running, and save full-resolution PNG photos. Press <kbd>Ctrl</kbd>+<kbd>S</kbd> to take a photo. Press <kbd>Ctrl</kbd>+<kbd>R</kbd> to start or stop WebM recording. Photos remain available during recording. By default, captures go into `Scopefield` subfolders under Pictures and Videos.
 
+Switch capture profiles in the header. Open Settings to set the app theme and language, choose capture folders, and select a filename pattern.
+
 ## Run from source
 
 Install Rust 1.92 or newer, the development packages for GTK 4.12+, Libadwaita 1.5+ and GStreamer 1.22+, and libclang plus the Linux userspace headers for the V4L2 bindings. At runtime, GStreamer needs the GTK 4 paintable sink (`gtk4paintablesink`), the Video4Linux and JPEG plugins, and the base plugins.

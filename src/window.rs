@@ -1,3 +1,6 @@
+mod preferences;
+mod video;
+
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeSet,
@@ -12,8 +15,10 @@ use gtk::{gio, glib};
 use crate::{
     camera::{Camera, Mode, Pixel, Rate, rate_value},
     capture::Capture,
-    output,
+    i18n::{self, tr},
+    output::{self, FileTarget, Media},
     recording::Recording,
+    settings::Settings,
 };
 
 struct Session {
@@ -54,6 +59,11 @@ struct Window {
     recording: RefCell<Option<Recording>>,
     finishing: Cell<bool>,
     close_pending: Cell<bool>,
+    settings: RefCell<Settings>,
+    settings_path: std::path::PathBuf,
+    settings_writable: bool,
+    profiles: gtk::DropDown,
+    preferences: preferences::Preferences,
     overlay: adw::ToastOverlay,
     selection: RefCell<Selection>,
     session: RefCell<Option<Session>>,
@@ -64,6 +74,25 @@ struct Window {
 }
 
 pub fn show(app: &adw::Application, test_source: bool) {
+    let settings_path = if test_source {
+        Settings::path().with_file_name("test-settings.json")
+    } else {
+        Settings::path()
+    };
+    let loaded = Settings::load(&settings_path);
+    let settings_writable = loaded.is_ok();
+    let settings_error = loaded.as_ref().err().map(|error| format!("{error:#}"));
+    let mut settings = loaded.unwrap_or_default();
+    i18n::set_language(settings.language);
+    if settings.profiles.len() == 1
+        && settings.profile().name == "Default"
+        && !settings_path.exists()
+    {
+        settings.profile_mut().name = tr("Default").into();
+    }
+    settings.theme.apply();
+    let preferences = preferences::Preferences::new(&settings);
+
     let owner = adw::ApplicationWindow::builder()
         .application(app)
         .title("Scopefield")
@@ -81,11 +110,15 @@ pub fn show(app: &adw::Application, test_source: bool) {
         .sidebar_width_fraction(0.32)
         .show_sidebar(true)
         .build();
-    toolbar.set_content(Some(&split));
+    let stack = gtk::Stack::new();
+    stack.add_named(&split, Some("capture"));
+    stack.add_named(&preferences.page, Some("settings"));
+    stack.set_visible_child_name("capture");
+    toolbar.set_content(Some(&stack));
 
     let sidebar_toggle = gtk::ToggleButton::builder()
         .icon_name("sidebar-show-right-symbolic")
-        .tooltip_text("Camera settings")
+        .tooltip_text(tr("Camera settings"))
         .build();
     split
         .bind_property("show-sidebar", &sidebar_toggle, "active")
@@ -94,18 +127,44 @@ pub fn show(app: &adw::Application, test_source: bool) {
         .build();
     header.pack_start(&sidebar_toggle);
 
+    let profiles = gtk::DropDown::builder()
+        .tooltip_text(tr("Current profile"))
+        .build();
+    profiles.update_property(&[gtk::accessible::Property::Label(tr("Current profile"))]);
+    header.pack_end(&profiles);
+    let preferences_button = gtk::Button::builder()
+        .icon_name("emblem-system-symbolic")
+        .tooltip_text(tr("Settings"))
+        .build();
+    header.pack_end(&preferences_button);
+    let capture_view = stack.clone();
+    preferences_button.connect_clicked(move |button| {
+        let in_settings = capture_view.visible_child_name().as_deref() == Some("settings");
+        capture_view.set_visible_child_name(if in_settings { "capture" } else { "settings" });
+        button.set_icon_name(if in_settings {
+            "emblem-system-symbolic"
+        } else {
+            "go-previous-symbolic"
+        });
+        button.set_tooltip_text(Some(tr(if in_settings {
+            "Settings"
+        } else {
+            "Back to camera"
+        })));
+    });
+
     let breakpoint = adw::Breakpoint::new(
         adw::BreakpointCondition::parse("max-width: 760sp").expect("valid breakpoint"),
     );
     breakpoint.add_setter(&split, "collapsed", Some(&true.to_value()));
     owner.add_breakpoint(breakpoint);
 
-    let camera = adw::ComboRow::builder().title("Camera").build();
-    let size = adw::ComboRow::builder().title("Resolution").build();
-    let rate = adw::ComboRow::builder().title("Frame rate").build();
-    let format = adw::ComboRow::builder().title("Pixel format").build();
+    let camera = adw::ComboRow::builder().title(tr("Camera")).build();
+    let size = adw::ComboRow::builder().title(tr("Resolution")).build();
+    let rate = adw::ComboRow::builder().title(tr("Frame rate")).build();
+    let format = adw::ComboRow::builder().title(tr("Pixel format")).build();
     let group = adw::PreferencesGroup::builder()
-        .title("Camera settings")
+        .title(tr("Camera settings"))
         .build();
     for row in [&camera, &size, &rate, &format] {
         group.add(row);
@@ -127,7 +186,7 @@ pub fn show(app: &adw::Application, test_source: bool) {
         .icon_name("camera-web-symbolic")
         .build();
     let retry = gtk::Button::builder()
-        .label("Retry camera")
+        .label(tr("Retry camera"))
         .halign(gtk::Align::Center)
         .visible(false)
         .build();
@@ -136,22 +195,22 @@ pub fn show(app: &adw::Application, test_source: bool) {
 
     let take_photo = gtk::Button::builder()
         .icon_name("camera-photo-symbolic")
-        .tooltip_text("Take photo (Ctrl+S)")
+        .tooltip_text(tr("Take photo (Ctrl+S)"))
         .sensitive(false)
         .css_classes(["suggested-action", "circular"])
         .width_request(52)
         .height_request(52)
         .build();
-    take_photo.update_property(&[gtk::accessible::Property::Label("Take photo")]);
+    take_photo.update_property(&[gtk::accessible::Property::Label(tr("Take photo"))]);
     let record = gtk::Button::builder()
         .icon_name("media-record-symbolic")
-        .tooltip_text("Start recording (Ctrl+R)")
+        .tooltip_text(tr("Start recording (Ctrl+R)"))
         .sensitive(false)
         .css_classes(["circular"])
         .width_request(52)
         .height_request(52)
         .build();
-    record.update_property(&[gtk::accessible::Property::Label("Record video")]);
+    record.update_property(&[gtk::accessible::Property::Label(tr("Record video"))]);
     let timer = gtk::Label::builder()
         .width_chars(9)
         .css_classes(["monospace"])
@@ -172,9 +231,9 @@ pub fn show(app: &adw::Application, test_source: bool) {
     view.append(&preview);
     view.append(&actions);
     let overlay = adw::ToastOverlay::new();
-    overlay.set_child(Some(&view));
-    split.set_content(Some(&overlay));
-    owner.set_content(Some(&toolbar));
+    overlay.set_child(Some(&toolbar));
+    split.set_content(Some(&view));
+    owner.set_content(Some(&overlay));
 
     let window = Rc::new(Window {
         owner: owner.downgrade(),
@@ -191,6 +250,11 @@ pub fn show(app: &adw::Application, test_source: bool) {
         recording: RefCell::default(),
         finishing: Cell::new(false),
         close_pending: Cell::new(false),
+        settings: RefCell::new(settings),
+        settings_path,
+        settings_writable,
+        profiles,
+        preferences,
         overlay,
         selection: RefCell::default(),
         session: RefCell::default(),
@@ -199,13 +263,29 @@ pub fn show(app: &adw::Application, test_source: bool) {
         saving: Cell::new(false),
         test_source,
     });
+    window.sync_profile_picker();
+    window
+        .preferences
+        .sync(&window.settings.borrow(), true, false);
     window.connect(app);
+    window.selection.borrow_mut().preferred_camera =
+        window.settings.borrow().profile().camera.clone();
     window.refresh_cameras();
+    if let Some(error) = settings_error {
+        window.toast(&format!("{} · {error}", tr("Settings could not be read")));
+    }
     owner.present();
 }
 
 impl Window {
     fn connect(self: &Rc<Self>, app: &adw::Application) {
+        self.preferences.connect(self);
+        let weak = Rc::downgrade(self);
+        self.profiles.connect_selected_notify(move |picker| {
+            if let Some(window) = weak.upgrade().filter(|window| !window.updating.get()) {
+                window.profile_switch(picker.selected() as usize);
+            }
+        });
         let owner = self.owner.upgrade().expect("window is being constructed");
         let state = Rc::clone(self);
         owner.connect_close_request(move |_| {
@@ -331,13 +411,30 @@ impl Window {
         };
         drop(selection);
 
-        self.update_modes(None, None, None);
+        let saved = {
+            let settings = self.settings.borrow();
+            let profile = settings.profile();
+            camera
+                .as_ref()
+                .filter(|camera| Some(&camera.id) == profile.camera.as_ref())
+                .and(profile.mode)
+        };
+        self.update_modes(
+            saved.map(|mode| mode.size),
+            saved.map(|mode| mode.rate),
+            saved.map(|mode| mode.pixel),
+        );
+        if let Some(camera) = &camera
+            && (remember || self.settings.borrow().profile().camera.is_none())
+        {
+            self.remember_capture(camera, self.selection.borrow().active);
+        }
         match (camera, result) {
             (Some(camera), Ok(_)) => {
                 if let Some(mode) = self.selection.borrow().active {
                     self.start(&camera, mode);
                 } else {
-                    self.show_status("No supported capture modes", "Try another camera.");
+                    self.show_status("No supported capture modes", tr("Try another camera."));
                 }
             }
             (Some(_), Err(error)) => {
@@ -345,7 +442,7 @@ impl Window {
             }
             (None, _) => self.show_status(
                 "No camera selected",
-                "Connect a USB camera or choose an available camera.",
+                tr("Connect a USB camera or choose an available camera."),
             ),
         }
     }
@@ -437,7 +534,7 @@ impl Window {
             rates.iter().map(|&rate| match rate {
                 Some((num, 1)) => format!("{num} FPS"),
                 Some(_) => format!("{:.3} FPS", rate_value(rate)),
-                None => "Automatic".into(),
+                None => tr("Automatic").into(),
             }),
             position(&rates, rate),
         );
@@ -471,7 +568,7 @@ impl Window {
                         window.finish_recording();
                         window.show_status(
                             "Camera stopped",
-                            "Reconnect the camera or select another mode.",
+                            tr("Reconnect the camera or select another mode."),
                         );
                     }
                     _ => {}
@@ -532,7 +629,7 @@ impl Window {
             if started.elapsed() > Duration::from_secs(8) {
                 window.show_status(
                     "No frames received",
-                    "Try reconnecting the camera or choosing another mode.",
+                    tr("Try reconnecting the camera or choosing another mode."),
                 );
                 return glib::ControlFlow::Break;
             }
@@ -547,147 +644,16 @@ impl Window {
         self.record.set_sensitive(false);
     }
 
-    fn show_status(&self, title: &str, description: &str) {
+    fn show_status(&self, title: &'static str, description: &str) {
         self.awaiting_frame.set(false);
         self.retry.set_visible(
             self.camera.selected() != gtk::INVALID_LIST_POSITION && title != "Starting camera…",
         );
-        self.status.set_title(title);
+        self.status.set_title(tr(title));
         self.status.set_description(Some(description));
         self.status.set_visible(true);
         self.take_photo.set_sensitive(false);
         self.update_recording_controls();
-    }
-
-    fn start_recording(self: &Rc<Self>) {
-        if self.finishing.get() || self.recording.borrow().is_some() {
-            return;
-        }
-        let result = (|| -> anyhow::Result<Recording> {
-            let session = self.session.borrow();
-            let capture = &session
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("No camera is active"))?
-                .capture;
-            let sample = capture
-                .latest()
-                .ok_or_else(|| anyhow::anyhow!("Waiting for a camera frame"))?;
-            Recording::start(
-                &capture.feed,
-                &sample,
-                &output::videos_directory(),
-                output::default_stem()?,
-            )
-        })();
-        match result {
-            Ok(recording) => {
-                let started = recording.started;
-                *self.recording.borrow_mut() = Some(recording);
-                self.timer.set_label("00:00");
-                self.watch_recording(started);
-            }
-            Err(error) => self.overlay.add_toast(adw::Toast::new(&format!(
-                "Could not record video: {error:#}"
-            ))),
-        }
-        self.update_recording_controls();
-    }
-
-    fn watch_recording(self: &Rc<Self>, started: std::time::Instant) {
-        let weak = Rc::downgrade(self);
-        glib::timeout_add_local(Duration::from_millis(200), move || {
-            let Some(window) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            let recording = window.recording.borrow();
-            let Some(active) = recording
-                .as_ref()
-                .filter(|active| active.started == started)
-            else {
-                return glib::ControlFlow::Break;
-            };
-            if let Some(error) = active.error() {
-                drop(recording);
-                window.recording.borrow_mut().take();
-                window.update_recording_controls();
-                window
-                    .overlay
-                    .add_toast(adw::Toast::new(&format!("Recording stopped: {error:#}")));
-                return glib::ControlFlow::Break;
-            }
-            let seconds = active.started.elapsed().as_secs();
-            window
-                .timer
-                .set_label(&format!("{:02}:{:02}", seconds / 60, seconds % 60));
-            glib::ControlFlow::Continue
-        });
-    }
-
-    fn finish_recording(self: &Rc<Self>) {
-        let Some(recording) = self.recording.borrow_mut().take() else {
-            return;
-        };
-        self.finishing.set(true);
-        self.update_recording_controls();
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let result = gio::spawn_blocking(move || recording.finish()).await;
-            let Some(window) = weak.upgrade() else {
-                return;
-            };
-            window.finishing.set(false);
-            window.update_recording_controls();
-            if window.close_pending.replace(false)
-                && matches!(result, Ok(Ok(_)))
-                && let Some(owner) = window.owner.upgrade()
-            {
-                owner.close();
-                return;
-            }
-            let message = match result {
-                Ok(Ok(video)) => {
-                    let name = video.path.file_name().unwrap_or_default().to_string_lossy();
-                    if video.dropped == 0 {
-                        format!("Saved {name}")
-                    } else {
-                        format!("Saved {name} · dropped frames: {}", video.dropped)
-                    }
-                }
-                Ok(Err(error)) => format!("Video could not be saved: {error:#}"),
-                Err(_) => "Video could not be saved".into(),
-            };
-            window.overlay.add_toast(adw::Toast::new(&message));
-        });
-    }
-
-    fn update_recording_controls(&self) {
-        let recording = self.recording.borrow().is_some();
-        let finishing = self.finishing.get();
-        if recording {
-            self.record.add_css_class("destructive-action");
-        } else {
-            self.record.remove_css_class("destructive-action");
-        }
-        self.record
-            .set_sensitive(recording || (!finishing && !self.status.is_visible()));
-        self.record.set_icon_name(if recording {
-            "media-playback-stop-symbolic"
-        } else {
-            "media-record-symbolic"
-        });
-        self.record.set_tooltip_text(Some(if recording {
-            "Stop recording (Ctrl+R)"
-        } else {
-            "Start recording (Ctrl+R)"
-        }));
-        self.timer.set_visible(recording || finishing);
-        if finishing {
-            self.timer.set_label("Saving…");
-        }
-        for row in [&self.camera, &self.size, &self.rate, &self.format] {
-            let has_items = row.model().is_some_and(|model| model.n_items() > 0);
-            row.set_sensitive(!recording && !finishing && has_items);
-        }
     }
 
     fn photo(self: &Rc<Self>) {
@@ -702,8 +668,15 @@ impl Window {
         });
         let Some(sample) = sample else {
             self.overlay
-                .add_toast(adw::Toast::new("Waiting for a camera frame"));
+                .add_toast(adw::Toast::new(tr("Waiting for a camera frame")));
             return;
+        };
+        let target = match FileTarget::new(&self.settings.borrow(), Media::Photo) {
+            Ok(target) => target,
+            Err(error) => {
+                self.toast(&format!("{} · {error:#}", tr("Photo could not be saved")));
+                return;
+            }
         };
         self.saving.set(true);
         self.take_photo.set_sensitive(false);
@@ -715,10 +688,7 @@ impl Window {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let _hold = hold;
-            let result = gio::spawn_blocking(move || {
-                output::save_photo(&sample, &output::photos_directory())
-            })
-            .await;
+            let result = gio::spawn_blocking(move || output::save_photo(&sample, &target)).await;
             let Some(window) = weak.upgrade() else {
                 return;
             };
@@ -726,14 +696,66 @@ impl Window {
             window.take_photo.set_sensitive(!window.status.is_visible());
             let message = match result {
                 Ok(Ok(path)) => format!(
-                    "Saved {}",
+                    "{} {}",
+                    tr("Saved"),
                     path.file_name().unwrap_or_default().to_string_lossy()
                 ),
-                Ok(Err(error)) => format!("Photo could not be saved: {error:#}"),
-                Err(_) => "Photo could not be saved".into(),
+                Ok(Err(error)) => format!("{} · {error:#}", tr("Photo could not be saved")),
+                Err(_) => tr("Photo could not be saved").into(),
             };
             window.overlay.add_toast(adw::Toast::new(&message));
         });
+    }
+
+    fn apply_profile(self: &Rc<Self>) {
+        let preferred = self.settings.borrow().profile().camera.clone();
+        let mut selection = self.selection.borrow_mut();
+        let index = preferred
+            .as_ref()
+            .map(|id| selection.cameras.iter().position(|camera| &camera.id == id))
+            .unwrap_or_else(|| (!selection.cameras.is_empty()).then_some(0));
+        selection.preferred_camera = preferred;
+        drop(selection);
+        self.updating.set(true);
+        self.camera
+            .set_selected(index.map_or(gtk::INVALID_LIST_POSITION, |index| index as u32));
+        self.updating.set(false);
+        self.camera_changed(false);
+    }
+
+    fn remember_capture(&self, camera: &Camera, mode: Option<Mode>) {
+        self.mutate_settings(|settings| {
+            let profile = settings.profile_mut();
+            profile.camera = Some(camera.id.clone());
+            profile.mode = mode;
+        });
+    }
+
+    fn mutate_settings(&self, mutate: impl FnOnce(&mut Settings)) {
+        mutate(&mut self.settings.borrow_mut());
+        self.save_settings(false);
+    }
+
+    fn save_settings(&self, profile_changed: bool) {
+        let settings = self.settings.borrow();
+        self.preferences
+            .sync(&settings, profile_changed, self.camera_locked());
+        if self.settings_writable
+            && let Err(error) = settings.save(&self.settings_path)
+        {
+            self.toast(&format!(
+                "{} · {error:#}",
+                tr("Settings could not be saved")
+            ));
+        }
+    }
+
+    fn camera_locked(&self) -> bool {
+        self.recording.borrow().is_some() || self.finishing.get()
+    }
+
+    fn toast(&self, message: &str) {
+        self.overlay.add_toast(adw::Toast::new(message));
     }
 }
 

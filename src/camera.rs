@@ -14,7 +14,7 @@ impl Camera {
     pub fn test() -> Self {
         Self {
             id: "test".into(),
-            label: "Test pattern".into(),
+            label: crate::i18n::tr("Test pattern").into(),
             device: None,
         }
     }
@@ -168,7 +168,9 @@ pub fn rate_value(rate: Rate) -> f64 {
     rate.map_or(0., |(num, den)| f64::from(num) / f64::from(den))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize, serde::Serialize,
+)]
 pub enum Pixel {
     Mjpeg,
     Yuy2,
@@ -209,7 +211,9 @@ impl Pixel {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize, serde::Serialize,
+)]
 pub struct Mode {
     pub size: (u32, u32),
     pub rate: Rate,

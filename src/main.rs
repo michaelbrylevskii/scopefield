@@ -1,7 +1,9 @@
 mod camera;
 mod capture;
+mod i18n;
 mod output;
 mod recording;
+mod settings;
 mod window;
 
 use adw::prelude::*;

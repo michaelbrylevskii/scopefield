@@ -1,0 +1,99 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::settings::Language;
+
+static RUSSIAN: AtomicBool = AtomicBool::new(false);
+
+pub fn set_language(language: Language) {
+    let russian = match language {
+        Language::System => gtk::glib::language_names().first().is_some_and(|locale| {
+            locale == "ru" || locale.starts_with("ru_") || locale.starts_with("ru.")
+        }),
+        Language::English => false,
+        Language::Russian => true,
+    };
+    RUSSIAN.store(russian, Ordering::Relaxed);
+}
+
+pub fn tr(message: &'static str) -> &'static str {
+    if !RUSSIAN.load(Ordering::Relaxed) {
+        return message;
+    }
+    match message {
+        "Appearance" => "Оформление",
+        "Theme" => "Тема",
+        "System" => "Системная",
+        "Light" => "Светлая",
+        "Dark" => "Тёмная",
+        "Language" => "Язык",
+        "Applies the next time you open Scopefield" => {
+            "Применится при следующем запуске Scopefield"
+        }
+        "Capture files" => "Файлы съёмки",
+        "Photo folder" => "Папка для фото",
+        "Video folder" => "Папка для видео",
+        "File naming" => "Имена файлов",
+        "Date and time" => "Дата и время",
+        "Profile and date" => "Профиль и дата",
+        "Counter" => "Счётчик",
+        "File prefix" => "Префикс файла",
+        "Example filename" => "Пример имени файла",
+        "Profiles" => "Профили",
+        "Profile name" => "Имя профиля",
+        "Rename" => "Переименовать",
+        "Save copy" => "Сохранить копию",
+        "Delete" => "Удалить",
+        "Current profile" => "Текущий профиль",
+        "Choose an output folder" => "Выбрать папку для сохранения",
+        "Choose" => "Выбрать",
+        "Use default folder" => "Стандартная папка",
+        "Enter a profile name" => "Введи имя профиля",
+        "A profile already uses this name" => "Профиль с таким именем уже есть",
+        "Settings" => "Настройки",
+        "Back to camera" => "Вернуться к камере",
+        "Camera settings" => "Настройки камеры",
+        "Camera" => "Камера",
+        "Resolution" => "Разрешение",
+        "Frame rate" => "Частота кадров",
+        "Pixel format" => "Формат кадра",
+        "Retry camera" => "Попробовать снова",
+        "Take photo (Ctrl+S)" => "Сделать фото (Ctrl+S)",
+        "Take photo" => "Сделать фото",
+        "Start recording (Ctrl+R)" => "Начать запись (Ctrl+R)",
+        "Stop recording (Ctrl+R)" => "Остановить запись (Ctrl+R)",
+        "Record video" => "Записать видео",
+        "No supported capture modes" => "Нет поддерживаемых режимов захвата",
+        "Try another camera." => "Выбери другую камеру.",
+        "Could not open camera" => "Не удалось открыть камеру",
+        "No camera selected" => "Камера не выбрана",
+        "Connect a USB camera or choose an available camera." => {
+            "Подключи USB-камеру или выбери доступную."
+        }
+        "Automatic" => "Авто",
+        "Camera unavailable" => "Камера недоступна",
+        "Camera stopped" => "Камера остановилась",
+        "Reconnect the camera or select another mode." => {
+            "Переподключи камеру или выбери другой режим."
+        }
+        "Starting camera…" => "Запуск камеры…",
+        "Could not start camera" => "Не удалось запустить камеру",
+        "No frames received" => "Камера не передаёт кадры",
+        "Try reconnecting the camera or choosing another mode." => {
+            "Переподключи камеру или выбери другой режим."
+        }
+        "Waiting for a camera frame" => "Ожидание кадра с камеры",
+        "No camera is active" => "Камера не запущена",
+        "Saved" => "Сохранено",
+        "Photo could not be saved" => "Не удалось сохранить фото",
+        "Video could not be saved" => "Не удалось сохранить видео",
+        "Settings could not be saved" => "Не удалось сохранить настройки",
+        "Settings could not be read" => "Не удалось прочитать настройки",
+        "Could not record video" => "Не удалось начать запись",
+        "Recording stopped" => "Запись остановилась",
+        "dropped frames" => "пропущено кадров",
+        "Saving…" => "Сохранение…",
+        "Test pattern" => "Тестовое изображение",
+        "Default" => "По умолчанию",
+        _ => message,
+    }
+}
