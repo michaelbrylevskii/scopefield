@@ -12,20 +12,26 @@ pub fn photos_directory() -> PathBuf {
         .join("Scopefield")
 }
 
-pub fn save_photo(sample: &gst::Sample, directory: &Path) -> Result<PathBuf> {
-    fs::create_dir_all(directory).context("Cannot create the photo folder")?;
-    let stamp = glib::DateTime::now_local()?.format("%Y-%m-%d_%H-%M-%S")?;
-    let mut temp = tempfile::NamedTempFile::new_in(directory)?;
-    crate::capture::write_png(sample, &mut temp)?;
-    Ok(persist_unique(
-        temp,
-        directory,
-        &format!("Scopefield_{stamp}"),
-        "png",
-    )?)
+pub fn videos_directory() -> PathBuf {
+    glib::user_special_dir(glib::UserDirectory::Videos)
+        .unwrap_or_else(glib::home_dir)
+        .join("Scopefield")
 }
 
-fn persist_unique(
+pub fn default_stem() -> Result<String> {
+    let stamp = glib::DateTime::now_local()?.format("%Y-%m-%d_%H-%M-%S")?;
+    Ok(format!("Scopefield_{stamp}"))
+}
+
+pub fn save_photo(sample: &gst::Sample, directory: &Path) -> Result<PathBuf> {
+    fs::create_dir_all(directory).context("Cannot create the photo folder")?;
+    let stem = default_stem()?;
+    let mut temp = tempfile::NamedTempFile::new_in(directory)?;
+    crate::capture::write_png(sample, &mut temp)?;
+    Ok(persist_unique(temp, directory, &stem, "png")?)
+}
+
+pub fn persist_unique(
     mut temp: tempfile::NamedTempFile,
     directory: &Path,
     stem: &str,

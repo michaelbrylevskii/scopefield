@@ -4,7 +4,7 @@
 
 Scopefield is a GNOME desktop app for USB microscopes and other Video4Linux cameras. It puts the live view and capture controls in one window.
 
-It can switch cameras and capture modes while running, and save full-resolution PNG photos. Press <kbd>Ctrl</kbd>+<kbd>S</kbd> to take a photo. By default, photos go to the system Pictures folder under `Scopefield`.
+It can switch cameras and capture modes while running, and save full-resolution PNG photos. Press <kbd>Ctrl</kbd>+<kbd>S</kbd> to take a photo. Press <kbd>Ctrl</kbd>+<kbd>R</kbd> to start or stop WebM recording. Photos remain available during recording. By default, captures go into `Scopefield` subfolders under Pictures and Videos.
 
 ## Run from source
 

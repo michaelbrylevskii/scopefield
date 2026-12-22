@@ -7,6 +7,7 @@ use crate::camera::{Camera, Mode, Pixel};
 pub struct Capture {
     pub pipeline: gst::Pipeline,
     pub frames: gst_app::AppSink,
+    pub feed: crate::recording::Feed,
 }
 
 impl Capture {
@@ -50,7 +51,38 @@ impl Capture {
             .by_name("frames")
             .and_downcast::<gst_app::AppSink>()
             .context("Missing frame sink")?;
-        Ok(Self { pipeline, frames })
+        let feed = crate::recording::Feed::default();
+        let recording_feed = feed.clone();
+        frames.set_callbacks(
+            gst_app::AppSinkCallbacks::builder()
+                .new_sample(move |sink| {
+                    let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                    recording_feed.push(&sample);
+                    Ok(gst::FlowSuccess::Ok)
+                })
+                .build(),
+        );
+        Ok(Self {
+            pipeline,
+            frames,
+            feed,
+        })
+    }
+
+    pub fn latest(&self) -> Option<gst::Sample> {
+        self.frames.property("last-sample")
+    }
+
+    #[cfg(test)]
+    pub fn wait_for_frame(&self) -> gst::Sample {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if let Some(sample) = self.latest() {
+                return sample;
+            }
+            assert!(std::time::Instant::now() < until, "no test frames");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     pub fn paintable(&self) -> Option<gtk::gdk::Paintable> {
@@ -103,10 +135,7 @@ mod tests {
         mode.size = (321, 241); // RGB rows require padding at this width.
         let capture = Capture::new(&camera, mode, false).unwrap();
         capture.pipeline.set_state(gst::State::Playing).unwrap();
-        let sample = capture
-            .frames
-            .try_pull_sample(gst::ClockTime::from_seconds(5))
-            .unwrap();
+        let sample = capture.wait_for_frame();
         let mut bytes = Vec::new();
         write_png(&sample, &mut bytes).unwrap();
         let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))

@@ -13,6 +13,7 @@ use crate::{
     camera::{Camera, Mode, Pixel, Rate, rate_value},
     capture::Capture,
     output,
+    recording::Recording,
 };
 
 struct Session {
@@ -48,6 +49,11 @@ struct Window {
     status: adw::StatusPage,
     retry: gtk::Button,
     take_photo: gtk::Button,
+    record: gtk::Button,
+    timer: gtk::Label,
+    recording: RefCell<Option<Recording>>,
+    finishing: Cell<bool>,
+    close_pending: Cell<bool>,
     overlay: adw::ToastOverlay,
     selection: RefCell<Selection>,
     session: RefCell<Option<Session>>,
@@ -137,6 +143,21 @@ pub fn show(app: &adw::Application, test_source: bool) {
         .height_request(52)
         .build();
     take_photo.update_property(&[gtk::accessible::Property::Label("Take photo")]);
+    let record = gtk::Button::builder()
+        .icon_name("media-record-symbolic")
+        .tooltip_text("Start recording (Ctrl+R)")
+        .sensitive(false)
+        .css_classes(["circular"])
+        .width_request(52)
+        .height_request(52)
+        .build();
+    record.update_property(&[gtk::accessible::Property::Label("Record video")]);
+    let timer = gtk::Label::builder()
+        .width_chars(9)
+        .css_classes(["monospace"])
+        .visible(false)
+        .build();
+
     let actions = gtk::Box::builder()
         .spacing(12)
         .halign(gtk::Align::Center)
@@ -144,6 +165,8 @@ pub fn show(app: &adw::Application, test_source: bool) {
         .margin_bottom(12)
         .build();
     actions.append(&take_photo);
+    actions.append(&record);
+    actions.append(&timer);
 
     let view = gtk::Box::new(gtk::Orientation::Vertical, 0);
     view.append(&preview);
@@ -163,6 +186,11 @@ pub fn show(app: &adw::Application, test_source: bool) {
         status,
         retry,
         take_photo,
+        record,
+        timer,
+        recording: RefCell::default(),
+        finishing: Cell::new(false),
+        close_pending: Cell::new(false),
         overlay,
         selection: RefCell::default(),
         session: RefCell::default(),
@@ -181,8 +209,14 @@ impl Window {
         let owner = self.owner.upgrade().expect("window is being constructed");
         let state = Rc::clone(self);
         owner.connect_close_request(move |_| {
-            state.stop();
-            glib::Propagation::Proceed
+            if state.recording.borrow().is_some() || state.finishing.get() {
+                state.close_pending.set(true);
+                state.finish_recording();
+                glib::Propagation::Stop
+            } else {
+                state.stop();
+                glib::Propagation::Proceed
+            }
         });
 
         for (row, choice) in [
@@ -220,6 +254,21 @@ impl Window {
         });
         owner.add_action(&action);
         self.take_photo.set_action_name(Some("win.photo"));
+
+        let action = gio::SimpleAction::new("record", None);
+        let weak = Rc::downgrade(self);
+        action.connect_activate(move |_, _| {
+            if let Some(window) = weak.upgrade().filter(|window| window.record.is_sensitive()) {
+                if window.recording.borrow().is_some() {
+                    window.finish_recording();
+                } else {
+                    window.start_recording();
+                }
+            }
+        });
+        owner.add_action(&action);
+        self.record.set_action_name(Some("win.record"));
+        app.set_accels_for_action("win.record", &["<Control>r"]);
         app.set_accels_for_action("win.photo", &["<Control>s"]);
 
         let weak = Rc::downgrade(self);
@@ -260,7 +309,10 @@ impl Window {
         selection.cameras = cameras;
         drop(selection);
         if changed {
+            self.finish_recording();
             self.camera_changed(false);
+        } else {
+            self.update_recording_controls();
         }
     }
 
@@ -412,9 +464,11 @@ impl Window {
                 };
                 match message.view() {
                     gst::MessageView::Error(error) => {
+                        window.finish_recording();
                         window.show_status("Camera unavailable", &error.error().to_string());
                     }
                     gst::MessageView::Eos(_) => {
+                        window.finish_recording();
                         window.show_status(
                             "Camera stopped",
                             "Reconnect the camera or select another mode.",
@@ -472,6 +526,7 @@ impl Window {
                 window.awaiting_frame.set(false);
                 window.status.set_visible(false);
                 window.take_photo.set_sensitive(!window.saving.get());
+                window.update_recording_controls();
                 return glib::ControlFlow::Break;
             }
             if started.elapsed() > Duration::from_secs(8) {
@@ -489,6 +544,7 @@ impl Window {
         self.session.borrow_mut().take();
         self.picture.set_paintable(None::<&gtk::gdk::Paintable>);
         self.take_photo.set_sensitive(false);
+        self.record.set_sensitive(false);
     }
 
     fn show_status(&self, title: &str, description: &str) {
@@ -500,6 +556,138 @@ impl Window {
         self.status.set_description(Some(description));
         self.status.set_visible(true);
         self.take_photo.set_sensitive(false);
+        self.update_recording_controls();
+    }
+
+    fn start_recording(self: &Rc<Self>) {
+        if self.finishing.get() || self.recording.borrow().is_some() {
+            return;
+        }
+        let result = (|| -> anyhow::Result<Recording> {
+            let session = self.session.borrow();
+            let capture = &session
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("No camera is active"))?
+                .capture;
+            let sample = capture
+                .latest()
+                .ok_or_else(|| anyhow::anyhow!("Waiting for a camera frame"))?;
+            Recording::start(
+                &capture.feed,
+                &sample,
+                &output::videos_directory(),
+                output::default_stem()?,
+            )
+        })();
+        match result {
+            Ok(recording) => {
+                let started = recording.started;
+                *self.recording.borrow_mut() = Some(recording);
+                self.timer.set_label("00:00");
+                self.watch_recording(started);
+            }
+            Err(error) => self.overlay.add_toast(adw::Toast::new(&format!(
+                "Could not record video: {error:#}"
+            ))),
+        }
+        self.update_recording_controls();
+    }
+
+    fn watch_recording(self: &Rc<Self>, started: std::time::Instant) {
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local(Duration::from_millis(200), move || {
+            let Some(window) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let recording = window.recording.borrow();
+            let Some(active) = recording
+                .as_ref()
+                .filter(|active| active.started == started)
+            else {
+                return glib::ControlFlow::Break;
+            };
+            if let Some(error) = active.error() {
+                drop(recording);
+                window.recording.borrow_mut().take();
+                window.update_recording_controls();
+                window
+                    .overlay
+                    .add_toast(adw::Toast::new(&format!("Recording stopped: {error:#}")));
+                return glib::ControlFlow::Break;
+            }
+            let seconds = active.started.elapsed().as_secs();
+            window
+                .timer
+                .set_label(&format!("{:02}:{:02}", seconds / 60, seconds % 60));
+            glib::ControlFlow::Continue
+        });
+    }
+
+    fn finish_recording(self: &Rc<Self>) {
+        let Some(recording) = self.recording.borrow_mut().take() else {
+            return;
+        };
+        self.finishing.set(true);
+        self.update_recording_controls();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(move || recording.finish()).await;
+            let Some(window) = weak.upgrade() else {
+                return;
+            };
+            window.finishing.set(false);
+            window.update_recording_controls();
+            if window.close_pending.replace(false)
+                && matches!(result, Ok(Ok(_)))
+                && let Some(owner) = window.owner.upgrade()
+            {
+                owner.close();
+                return;
+            }
+            let message = match result {
+                Ok(Ok(video)) => {
+                    let name = video.path.file_name().unwrap_or_default().to_string_lossy();
+                    if video.dropped == 0 {
+                        format!("Saved {name}")
+                    } else {
+                        format!("Saved {name} · dropped frames: {}", video.dropped)
+                    }
+                }
+                Ok(Err(error)) => format!("Video could not be saved: {error:#}"),
+                Err(_) => "Video could not be saved".into(),
+            };
+            window.overlay.add_toast(adw::Toast::new(&message));
+        });
+    }
+
+    fn update_recording_controls(&self) {
+        let recording = self.recording.borrow().is_some();
+        let finishing = self.finishing.get();
+        if recording {
+            self.record.add_css_class("destructive-action");
+        } else {
+            self.record.remove_css_class("destructive-action");
+        }
+        self.record
+            .set_sensitive(recording || (!finishing && !self.status.is_visible()));
+        self.record.set_icon_name(if recording {
+            "media-playback-stop-symbolic"
+        } else {
+            "media-record-symbolic"
+        });
+        self.record.set_tooltip_text(Some(if recording {
+            "Stop recording (Ctrl+R)"
+        } else {
+            "Start recording (Ctrl+R)"
+        }));
+        self.timer.set_visible(recording || finishing);
+        if finishing {
+            self.timer.set_label("Saving…");
+        }
+        for row in [&self.camera, &self.size, &self.rate, &self.format] {
+            let has_items = row.model().is_some_and(|model| model.n_items() > 0);
+            row.set_sensitive(!recording && !finishing && has_items);
+        }
     }
 
     fn photo(self: &Rc<Self>) {

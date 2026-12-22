@@ -1,6 +1,7 @@
 mod camera;
 mod capture;
 mod output;
+mod recording;
 mod window;
 
 use adw::prelude::*;
