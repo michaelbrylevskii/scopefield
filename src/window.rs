@@ -1204,6 +1204,30 @@ mod tests {
                 .and_then(|sample| sample.buffer()?.pts())
                 .unwrap()
         };
+        let wait_for_open = |dialog: &adw::Dialog| {
+            // Libadwaita 1.5 starts opening the dialog after its first two frame ticks.
+            let frames = dialog.frame_clock().unwrap();
+            let opened = frames.frame_counter() + 3;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while frames.frame_counter() < opened {
+                context.iteration(false);
+                assert!(
+                    Instant::now() < deadline,
+                    "the dialog must receive frame ticks"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let dismiss = |dialog: &adw::Dialog| {
+            wait_for_open(dialog);
+            dialog.force_close();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while owner.visible_dialog().is_some() || dialog.is_mapped() {
+                context.iteration(false);
+                assert!(Instant::now() < deadline, "the dialog must finish closing");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
         for _ in 0..2 {
             settings_button.emit_clicked();
             assert_eq!(owner.visible_dialog().as_ref(), Some(dialog.upcast_ref()));
@@ -1215,15 +1239,7 @@ mod tests {
             assert_eq!(about.website(), env!("CARGO_PKG_REPOSITORY"));
             let icons = gtk::IconTheme::for_display(&window.picture.display());
             assert!(icons.has_icon(&about.application_icon()));
-            // Libadwaita 1.5 starts opening the dialog after its first two frame ticks.
-            let frames = about.frame_clock().unwrap();
-            let opened = frames.frame_counter() + 3;
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while frames.frame_counter() < opened {
-                context.iteration(false);
-                assert!(Instant::now() < deadline, "About must receive frame ticks");
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            wait_for_open(about.upcast_ref());
             assert!(about.close());
             let deadline = Instant::now() + Duration::from_secs(5);
             while owner.visible_dialog().as_ref() != Some(dialog.upcast_ref()) {
@@ -1449,7 +1465,7 @@ mod tests {
             .unwrap()
             .downcast::<adw::AlertDialog>()
             .unwrap();
-        alert.force_close();
+        dismiss(alert.upcast_ref());
         assert!(window.settings.borrow().modified());
         window.profile_panel.manage.emit_clicked();
         assert_eq!(
@@ -1466,7 +1482,7 @@ mod tests {
             Some("other")
         );
         window.exercise_profile_actions();
-        window.profile_panel.dialog.force_close();
+        dismiss(window.profile_panel.dialog.upcast_ref());
         window.set_cameras(vec![Camera::test()], true);
         assert_eq!(window.camera.selected(), 1);
         window.camera.set_selected(0);
@@ -1479,7 +1495,7 @@ mod tests {
             .unwrap()
             .downcast::<adw::AlertDialog>()
             .unwrap();
-        alert.force_close();
+        dismiss(alert.upcast_ref());
         assert!(window.settings.borrow().modified());
         assert_eq!(window.settings.borrow().active, previous);
         window.profile_panel.quick_save.emit_clicked();
@@ -1500,7 +1516,7 @@ mod tests {
                 .downcast::<adw::AlertDialog>()
                 .unwrap();
             prompt.set_close_response(response);
-            prompt.force_close();
+            dismiss(prompt.upcast_ref());
             let saved = Settings::load(&settings_path).unwrap();
             assert_eq!(saved.active, 0);
             assert_eq!(
