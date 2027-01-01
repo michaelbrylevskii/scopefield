@@ -39,9 +39,53 @@ pub fn tr(message: &'static str) -> &'static str {
         "File prefix" => "Префикс файла",
         "Example filename" => "Пример имени файла",
         "Profiles" => "Профили",
+        "Use up to 50 characters" => "До 50 символов в названии",
         "Profile name" => "Имя профиля",
         "Rename" => "Переименовать",
-        "Save copy" => "Сохранить копию",
+        "Manage profiles" => "Управление профилями",
+        "Save profile (Ctrl+Shift+S)" => "Сохранить профиль (Ctrl+Shift+S)",
+        "Save" => "Сохранить",
+        "Save as…" => "Сохранить как…",
+        "Rename…" => "Переименовать…",
+        "Discard changes" => "Отменить изменения",
+        "Delete profile…" => "Удалить профиль…",
+        "Unsaved changes" => "Есть несохранённые изменения",
+        "No unsaved changes" => "Все изменения сохранены",
+        "Profile saved" => "Профиль сохранён",
+        "Save profile changes?" => "Сохранить изменения профиля?",
+        "Discarding will lose your changes to this profile." => {
+            "Если сбросить изменения, они будут потеряны."
+        }
+        "Discard" => "Сбросить",
+        "Rename profile" => "Переименовать профиль",
+        "Save as a new profile" => "Сохранить как новый профиль",
+        "Delete profile?" => "Удалить профиль?",
+        "Discard changes?" => "Сбросить изменения?",
+        "The profile and its changes will be removed. Your captures will be kept." => {
+            "Профиль будет удалён. Фото и видео останутся на диске."
+        }
+        "The saved camera settings will be reapplied." => {
+            "Камера вернётся к настройкам из профиля."
+        }
+        "Dynamic frame rate" => "Динамическая частота кадров",
+        "Backlight compensation" => "Компенсация засветки",
+        "Reset" => "Сбросить",
+        "Reset image settings to camera defaults" => "Вернуть настройки изображения по умолчанию",
+        "Reset image settings?" => "Сбросить настройки изображения?",
+        "Use the camera’s default image settings. Save the profile to keep them." => {
+            "Камера применит стандартные настройки изображения. Чтобы оставить их, сохрани профиль."
+        }
+        "Camera settings unavailable" => "Настройки камеры недоступны",
+        "Some settings could not be reset" => "Часть настроек сбросить не удалось",
+        "Camera off" => "Камера выключена",
+        "Choose a camera" => "Выбрать камеру",
+        "Choose a camera…" => "Выбрать камеру…",
+        "Profile camera disconnected" => "Камера профиля отключена",
+        "Connect a USB camera to continue." => "Подключи USB-камеру.",
+        "Reconnect it or choose another camera below." => {
+            "Подключи её или выбери другую камеру ниже."
+        }
+        "Choose a camera to start the preview." => "Выбери камеру для предпросмотра.",
         "Delete" => "Удалить",
         "Current profile" => "Текущий профиль",
         "Choose an output folder" => "Выбрать папку для сохранения",

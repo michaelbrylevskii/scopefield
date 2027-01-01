@@ -18,7 +18,7 @@
 - **USB shutter buttons.** Assign photo and video actions to single, double and long presses on supported devices.
 - **English and Russian**, light and dark themes, separate capture folders, and configurable filenames.
 
-Press <kbd>Ctrl</kbd>+<kbd>S</kbd> for a photo or <kbd>Ctrl</kbd>+<kbd>R</kbd> to start or stop recording. Open Settings from the gear in the preview to change the app preferences or manage profiles.
+Press <kbd>Ctrl</kbd>+<kbd>S</kbd> for a photo or <kbd>Ctrl</kbd>+<kbd>R</kbd> to start or stop recording. Save profile changes with the button next to the profile selector or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>. Use the list button to manage profiles and the gear to open app settings.
 
 ## Download
 

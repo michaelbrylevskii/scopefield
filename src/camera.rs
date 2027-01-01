@@ -10,7 +10,53 @@ pub struct Camera {
     pub device: Option<PathBuf>,
 }
 
+pub fn matching_index(cameras: &[Camera], wanted: Option<&str>) -> Option<usize> {
+    let id = wanted.filter(|id| !id.is_empty())?;
+    let mut matches = cameras
+        .iter()
+        .enumerate()
+        .filter_map(|(index, camera)| (camera.id == id).then_some(index));
+    let index = matches.next()?;
+    matches.next().is_none().then_some(index)
+}
+
 impl Camera {
+    pub fn title(&self) -> &str {
+        self.label
+            .rsplit_once(" (video")
+            .map_or(&self.label, |(name, _)| name)
+    }
+
+    pub fn capture_path(&self) -> Option<&std::path::Path> {
+        let path = self.device.as_deref()?;
+        if self.id.starts_with("/dev/v4l/") {
+            Some(std::path::Path::new(self.id.split('#').next()?))
+        } else {
+            Some(path)
+        }
+    }
+
+    pub fn open_device(&self) -> Result<Device> {
+        let path = self.capture_path().context("Missing camera path")?;
+        let device = Device::with_path(path).context("Cannot open camera")?;
+        let caps = device.query_caps()?;
+        anyhow::ensure!(
+            caps.card == self.title() && path.canonicalize().ok().as_ref() == self.device.as_ref(),
+            "Camera changed"
+        );
+        if !self.id.starts_with("/dev/v4l/") {
+            let node = path
+                .file_name()
+                .context("Invalid camera path")?
+                .to_string_lossy();
+            anyhow::ensure!(
+                self.id == format!("{}:{node}#{}", caps.bus, caps.card),
+                "Camera changed"
+            );
+        }
+        Ok(device)
+    }
+
     pub fn test() -> Self {
         Self {
             id: "test".into(),
@@ -53,8 +99,14 @@ impl Camera {
                 let id = links
                     .iter()
                     .find(|(target, _)| target == &path)
-                    .map(|(_, link)| link.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| format!("{}:{name}", caps.bus));
+                    .map(|(_, link)| {
+                        if link.starts_with("/dev/v4l/by-id") {
+                            link.to_string_lossy().into_owned()
+                        } else {
+                            format!("{}#{}", link.display(), caps.card)
+                        }
+                    })
+                    .unwrap_or_else(|| format!("{}:{name}#{}", caps.bus, caps.card));
                 Some(Self {
                     id,
                     label: format!("{} ({name})", caps.card),
@@ -65,7 +117,7 @@ impl Camera {
     }
 
     pub fn modes(&self) -> Result<Vec<Mode>> {
-        let Some(path) = &self.device else {
+        if self.device.is_none() {
             return Ok([(640, 480), (1280, 720)]
                 .into_iter()
                 .flat_map(|size| {
@@ -76,8 +128,8 @@ impl Camera {
                     })
                 })
                 .collect());
-        };
-        let device = Device::with_path(path).context("Cannot open camera")?;
+        }
+        let device = self.open_device()?;
         let mut modes = BTreeSet::new();
         for format in device
             .enum_formats()
@@ -242,6 +294,21 @@ impl Mode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_unique_explicit_camera_match_can_start_capture() {
+        let mut other = Camera::test();
+        other.id = "different-camera".into();
+        let mut cameras = vec![other];
+        assert_eq!(matching_index(&cameras, None), None);
+        assert_eq!(matching_index(&cameras, Some("test")), None);
+        cameras.push(Camera::test());
+        assert_eq!(matching_index(&cameras, Some("test")), Some(1));
+        cameras.reverse();
+        assert_eq!(matching_index(&cameras, Some("test")), Some(0));
+        cameras.push(Camera::test());
+        assert_eq!(matching_index(&cameras, Some("test")), None);
+    }
 
     #[test]
     fn stepwise_sizes_respect_both_axes() {

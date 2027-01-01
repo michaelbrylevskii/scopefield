@@ -98,3 +98,27 @@ button.capture-photo:disabled,
 button.capture-record:disabled {
     opacity: 0.45;
 }
+
+.capture-view .capture-header button.profile-save:not(:disabled) {
+    background: @accent_bg_color;
+    color: @accent_fg_color;
+}
+
+.capture-view .capture-header button.profile-save:not(:disabled):hover {
+    background: shade(@accent_bg_color, 1.12);
+}
+
+.capture-view .capture-header button.profile-save:disabled {
+    opacity: 0.68;
+}
+
+.capture-view .capture-status dropdown.capture-alternative > button {
+    background: alpha(#fff, 0.12);
+    color: #fafafa;
+    padding: 8px 16px;
+    border-radius: 12px;
+}
+
+.capture-view .capture-status dropdown.capture-alternative > button:hover {
+    background: alpha(#fff, 0.2);
+}

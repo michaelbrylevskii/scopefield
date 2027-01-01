@@ -81,8 +81,8 @@ impl ShutterPanel {
                     };
                     if let Some(action) = selected(row, actions) {
                         window.reset_shutter_gesture();
-                        window.mutate_settings(|settings| {
-                            let bindings = &mut settings.profile_mut().shutter;
+                        window.edit_profile(|profile| {
+                            let bindings = &mut profile.shutter;
                             match kind {
                                 GestureKind::Single => bindings.single = action,
                                 GestureKind::Double => bindings.double = action,
@@ -111,7 +111,7 @@ impl ShutterPanel {
         self.reset.connect_clicked(move |_| {
             if let Some(window) = weak.upgrade() {
                 window.reset_shutter_gesture();
-                window.mutate_settings(|settings| settings.profile_mut().shutter.button = None);
+                window.edit_profile(|profile| profile.shutter.button = None);
                 window.sync_shutter_panel();
             }
         });
@@ -252,9 +252,7 @@ impl Window {
                 state.learning = None;
                 drop(state);
                 if let Some(edge) = learned {
-                    self.mutate_settings(|settings| {
-                        settings.profile_mut().shutter.button = Some(edge.button)
-                    });
+                    self.edit_profile(|profile| profile.shutter.button = Some(edge.button));
                 } else {
                     self.toast(tr("No button press detected"));
                 }

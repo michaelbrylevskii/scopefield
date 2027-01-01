@@ -20,10 +20,6 @@ pub(super) struct Preferences {
     video_choose: gtk::Button,
     photo_reset: gtk::Button,
     video_reset: gtk::Button,
-    name: adw::EntryRow,
-    rename: gtk::Button,
-    copy: gtk::Button,
-    delete: gtk::Button,
     preview: adw::ActionRow,
 }
 
@@ -92,24 +88,6 @@ impl Preferences {
         output.add(&preview);
         page.add(&output);
 
-        let profiles = adw::PreferencesGroup::builder()
-            .title(tr("Profiles"))
-            .build();
-        let name = adw::EntryRow::builder().title(tr("Profile name")).build();
-        profiles.add(&name);
-        let rename = text_button(tr("Rename"));
-        let copy = text_button(tr("Save copy"));
-        let delete = text_button(tr("Delete"));
-        delete.add_css_class("destructive-action");
-        let profile_actions = adw::ActionRow::builder()
-            .title(tr("Current profile"))
-            .build();
-        for button in [&rename, &copy, &delete] {
-            profile_actions.add_suffix(button);
-        }
-        profiles.add(&profile_actions);
-        page.add(&profiles);
-
         let app = adw::PreferencesGroup::new();
         let about = adw::ActionRow::builder()
             .title(tr("About Scopefield"))
@@ -135,15 +113,11 @@ impl Preferences {
             video_choose,
             photo_reset,
             video_reset,
-            name,
-            rename,
-            copy,
-            delete,
             preview,
         }
     }
 
-    pub(super) fn sync(&self, settings: &Settings, profile_changed: bool, locked: bool) {
+    pub(super) fn sync(&self, settings: &Settings) {
         self.photo_folder
             .set_subtitle(&Media::Photo.directory(settings).to_string_lossy());
         self.video_folder
@@ -153,13 +127,6 @@ impl Preferences {
         if let Ok(target) = FileTarget::new(settings, Media::Photo) {
             self.preview.set_subtitle(&target.preview());
         }
-        if profile_changed {
-            self.name.set_text(&settings.profile().name);
-        }
-        self.rename.set_sensitive(!locked);
-        self.copy.set_sensitive(!locked);
-        self.delete
-            .set_sensitive(!locked && settings.profiles.len() > 1);
     }
 
     pub(super) fn connect(&self, window: &Rc<Window>) {
@@ -241,18 +208,6 @@ impl Preferences {
                 });
             });
         }
-        for (button, operation) in [
-            (&self.rename, ProfileOperation::Rename),
-            (&self.copy, ProfileOperation::Copy),
-            (&self.delete, ProfileOperation::Delete),
-        ] {
-            let weak = Rc::downgrade(window);
-            button.connect_clicked(move |_| {
-                if let Some(window) = weak.upgrade() {
-                    window.edit_profile(operation);
-                }
-            });
-        }
     }
 }
 
@@ -270,89 +225,7 @@ fn about_dialog() -> adw::AboutDialog {
         .build()
 }
 
-#[derive(Clone, Copy)]
-enum ProfileOperation {
-    Rename,
-    Copy,
-    Delete,
-}
-
 impl Window {
-    pub(super) fn profile_switch(self: &Rc<Self>, index: usize) {
-        let mut settings = self.settings.borrow_mut();
-        if index == settings.active || index >= settings.profiles.len() || self.camera_locked() {
-            return;
-        }
-        settings.active = index;
-        drop(settings);
-        self.save_settings(true);
-        self.apply_profile();
-    }
-
-    fn edit_profile(self: &Rc<Self>, operation: ProfileOperation) {
-        if self.camera_locked() {
-            return;
-        }
-        let mut settings = self.settings.borrow_mut();
-        let index = settings.active;
-        let name = self
-            .preferences
-            .name
-            .text()
-            .trim()
-            .chars()
-            .take(50)
-            .collect::<String>();
-        if !matches!(operation, ProfileOperation::Delete) {
-            if name.is_empty() {
-                self.toast(tr("Enter a profile name"));
-                return;
-            }
-            let duplicate = settings.profiles.iter().enumerate().any(|(i, profile)| {
-                profile.name.to_lowercase() == name.to_lowercase()
-                    && (i != index || matches!(operation, ProfileOperation::Copy))
-            });
-            if duplicate {
-                self.toast(tr("A profile already uses this name"));
-                return;
-            }
-        }
-        match operation {
-            ProfileOperation::Rename => settings.profile_mut().name = name,
-            ProfileOperation::Copy => {
-                let mut new = settings.profile().clone();
-                new.name = name;
-                settings.profiles.push(new);
-                settings.active = settings.profiles.len() - 1;
-            }
-            ProfileOperation::Delete if settings.profiles.len() > 1 => {
-                settings.profiles.remove(index);
-                settings.active = index.min(settings.profiles.len() - 1);
-            }
-            ProfileOperation::Delete => return,
-        }
-        drop(settings);
-        self.sync_profile_picker();
-        self.save_settings(true);
-        if matches!(operation, ProfileOperation::Delete) {
-            self.apply_profile();
-        }
-    }
-
-    pub(super) fn sync_profile_picker(&self) {
-        let settings = self.settings.borrow();
-        let labels = settings
-            .profiles
-            .iter()
-            .map(|profile| profile.name.as_str())
-            .collect::<Vec<_>>();
-        self.updating.set(true);
-        self.profiles
-            .set_model(Some(&gtk::StringList::new(&labels)));
-        self.profiles.set_selected(settings.active as u32);
-        self.updating.set(false);
-    }
-
     fn set_folder(&self, media: Media, value: Option<std::path::PathBuf>) {
         self.mutate_settings(|settings| match media {
             Media::Photo => settings.photos = value,

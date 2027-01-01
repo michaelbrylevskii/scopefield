@@ -16,11 +16,34 @@ use crate::camera::Mode;
 pub struct Profile {
     pub name: String,
     pub camera: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera_label: Option<String>,
     pub mode: Option<Mode>,
     pub controls: BTreeMap<u32, i64>,
     pub shutter: crate::shutter::Shutter,
     pub recording: crate::recording::options::Options,
     pub photo_format: PhotoFormat,
+}
+
+impl Profile {
+    pub fn camera_title(&self) -> Option<String> {
+        let id = self.camera.as_deref()?;
+        if id == "test" {
+            return Some(crate::i18n::tr("Test pattern").into());
+        }
+        if let Some((_, title)) = id.split_once('#')
+            && !id.starts_with("/dev/v4l/by-id/")
+        {
+            return Some(title.to_string());
+        }
+        self.camera_label.clone().or_else(|| {
+            let name = id
+                .strip_prefix("/dev/v4l/by-id/")?
+                .split("-video-index")
+                .next()?;
+            Some(name.trim_start_matches("usb-").replace('_', " "))
+        })
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -30,6 +53,8 @@ pub struct Settings {
     pub language: Language,
     pub active: usize,
     pub profiles: Vec<Profile>,
+    #[serde(skip)]
+    pub(crate) draft: Option<Profile>,
     pub photos: Option<PathBuf>,
     pub videos: Option<PathBuf>,
     pub naming: Naming,
@@ -47,6 +72,7 @@ impl Default for Settings {
                 name: "Default".into(),
                 ..Profile::default()
             }],
+            draft: None,
             photos: None,
             videos: None,
             naming: Naming::Date,
@@ -58,11 +84,27 @@ impl Default for Settings {
 
 impl Settings {
     pub fn profile(&self) -> &Profile {
-        &self.profiles[self.active]
+        self.draft.as_ref().unwrap_or(&self.profiles[self.active])
     }
 
     pub fn profile_mut(&mut self) -> &mut Profile {
-        &mut self.profiles[self.active]
+        self.draft
+            .get_or_insert_with(|| self.profiles[self.active].clone())
+    }
+
+    pub fn modified(&self) -> bool {
+        self.profile() != &self.profiles[self.active]
+    }
+
+    pub fn commit_profile(&mut self) {
+        if let Some(draft) = self.draft.take() {
+            self.profiles[self.active] = draft;
+        }
+    }
+
+    pub fn select_profile(&mut self, index: usize) {
+        self.draft = None;
+        self.active = index;
     }
 
     pub fn path() -> PathBuf {
@@ -178,6 +220,47 @@ mod tests {
     use crate::camera::Pixel;
 
     #[test]
+    fn global_preferences_never_write_profile_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut settings = Settings::default();
+        let original = settings.profile().clone();
+        settings.profile_mut().camera = Some("microscope".into());
+        settings.profile_mut().controls.insert(5, 26);
+        settings.profile_mut().photo_format = PhotoFormat::Jpeg;
+        settings.profile_mut().shutter.long = crate::shutter::Action::Off;
+        settings.theme = Theme::Dark;
+        assert!(settings.modified());
+        settings.save(&path).unwrap();
+        let disk = Settings::load(&path).unwrap();
+        assert_eq!(disk.profile(), &original);
+        assert_eq!(disk.theme, Theme::Dark);
+        let edited = settings.profile().clone();
+        settings.commit_profile();
+        assert!(!settings.modified());
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).unwrap().profile(), &edited);
+    }
+
+    #[test]
+    fn draft_can_be_reverted_or_saved_as_a_separate_profile() {
+        let mut settings = Settings::default();
+        settings.profile_mut().photo_format = PhotoFormat::Jpeg;
+        assert!(settings.modified());
+        settings.profile_mut().photo_format = PhotoFormat::Png;
+        assert!(!settings.modified());
+        settings.profile_mut().camera = Some("other".into());
+        let mut copy = settings.profile().clone();
+        copy.name = "Test".into();
+        settings.profiles.push(copy);
+        settings.select_profile(1);
+        assert!(!settings.modified());
+        assert_eq!(settings.profile().camera.as_deref(), Some("other"));
+        settings.select_profile(0);
+        assert_eq!(settings.profile().camera, None);
+    }
+
+    #[test]
     fn restores_the_selected_profile_and_preferences() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
@@ -185,6 +268,7 @@ mod tests {
         settings.profiles.push(Profile {
             name: "Macro".into(),
             camera: Some("camera-id".into()),
+            camera_label: Some("USB microscope".into()),
             mode: Some(Mode {
                 size: (1600, 1200),
                 rate: Some((30_000, 1001)),

@@ -4,22 +4,79 @@ use v4l::Device;
 
 impl Window {
     pub(super) fn open_image_controls(self: &Rc<Self>) {
-        let Some(device) = self.control_device() else {
+        let Some(camera) = self.selected_camera(&self.selection.borrow()) else {
             return;
         };
-        let saved = self.settings.borrow().profile().controls.clone();
-        if !controls::restore(&device, &saved) {
+        if camera.device.is_none() {
+            return;
+        }
+        let Ok(device) = camera.open_device() else {
+            self.toast(tr("Camera settings unavailable"));
+            return;
+        };
+        let mut changes = controls::Adjustments::new(device);
+        let profile = self.settings.borrow().profile().clone();
+        if profile.camera.as_deref() == Some(&camera.id) && !changes.apply(&profile.controls) {
             self.toast(tr("Some camera adjustments could not be restored"));
         }
-        let missing = controls::list(&device)
-            .into_iter()
-            .filter(|control| !saved.contains_key(&control.id))
-            .filter_map(|control| Some((control.id, control.read(&device)?)))
-            .collect::<Vec<_>>();
-        if !missing.is_empty() {
-            self.mutate_settings(|settings| settings.profile_mut().controls.extend(missing));
+        self.render_controls(changes.device());
+        if let Some(session) = self.session.borrow_mut().as_mut() {
+            session.adjustments = Some(changes);
         }
-        self.render_controls(&device);
+    }
+
+    pub(super) fn confirm_reset_image(self: &Rc<Self>) {
+        let Some(owner) = self.owner.upgrade() else {
+            return;
+        };
+        let Some(frames) = self
+            .session
+            .borrow()
+            .as_ref()
+            .map(|session| session.capture.frames.clone())
+        else {
+            return;
+        };
+        let dialog = adw::AlertDialog::builder()
+            .heading(tr("Reset image settings?"))
+            .body(tr(
+                "Use the camera’s default image settings. Save the profile to keep them.",
+            ))
+            .close_response("cancel")
+            .build();
+        dialog.add_response("cancel", tr("Cancel"));
+        dialog.add_response("reset", tr("Reset"));
+        dialog.set_response_appearance("reset", adw::ResponseAppearance::Suggested);
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(Some("reset"), move |_, _| {
+            let Some(window) = weak.upgrade() else { return };
+            let result = window
+                .session
+                .borrow_mut()
+                .as_mut()
+                .filter(|session| session.capture.frames == frames)
+                .and_then(|session| session.adjustments.as_mut())
+                .map(controls::Adjustments::reset);
+            if let Some((values, complete)) = result {
+                window.edit_profile(|profile| profile.controls = values);
+                if !complete {
+                    window.toast(tr("Some settings could not be reset"));
+                }
+                window.refresh_controls();
+            }
+        });
+        dialog.present(Some(&owner));
+    }
+
+    fn refresh_controls(self: &Rc<Self>) {
+        if let Some(changes) = self
+            .session
+            .borrow()
+            .as_ref()
+            .and_then(|session| session.adjustments.as_ref())
+        {
+            self.render_controls(changes.device());
+        }
     }
 
     pub(super) fn clear_image_controls(&self) {
@@ -115,24 +172,27 @@ impl Window {
     }
 
     fn change_control(self: &Rc<Self>, id: u32, value: i64, refresh: bool) {
-        let Some(device) = self.control_device() else {
-            return;
+        let result = {
+            let mut session = self.session.borrow_mut();
+            let Some(changes) = session
+                .as_mut()
+                .and_then(|session| session.adjustments.as_mut())
+            else {
+                return;
+            };
+            let settings = self.settings.borrow();
+            changes.change_with_dependencies(id, value, &settings.profile().controls)
         };
-        let Some(control) = controls::find(&device, id) else {
-            return;
-        };
-        match control.write(&device, value) {
-            Ok(()) => {
-                let value = control.read(&device).unwrap_or(value);
-                self.mutate_settings(|settings| {
-                    settings.profile_mut().controls.insert(id, value);
+        match result {
+            Ok((value, complete)) => {
+                if !complete {
+                    self.toast(tr("Some camera adjustments could not be restored"));
+                }
+                self.edit_profile(|profile| {
+                    profile.controls.insert(id, value);
                 });
                 if refresh {
-                    let settings = self.settings.borrow();
-                    if !controls::restore(&device, &settings.profile().controls) {
-                        self.toast(tr("Some camera adjustments could not be restored"));
-                    }
-                    self.render_controls(&device);
+                    self.refresh_controls();
                 }
             }
             Err(error) => {
@@ -140,14 +200,8 @@ impl Window {
                     "{} · {error}",
                     tr("Could not change camera setting")
                 ));
-                self.render_controls(&device);
+                self.refresh_controls();
             }
         }
-    }
-
-    fn control_device(&self) -> Option<Device> {
-        let selection = self.selection.borrow();
-        let camera = selected(&self.camera, &selection.cameras)?;
-        Device::with_path(camera.device?).ok()
     }
 }

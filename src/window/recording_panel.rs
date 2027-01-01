@@ -103,7 +103,7 @@ impl RecordingPanel {
             if let Some(format) =
                 selected(row, &PhotoFormat::ALL).filter(|&format| format != previous)
             {
-                window.mutate_settings(|settings| settings.profile_mut().photo_format = format);
+                window.edit_profile(|profile| profile.photo_format = format);
             }
         });
         for (row, choice) in [
@@ -163,7 +163,8 @@ impl Window {
             }
         }
         if options != self.settings.borrow().profile().recording {
-            self.mutate_settings(|settings| settings.profile_mut().recording = options);
+            self.edit_profile(|profile| profile.recording = options);
+            self.sync_recording_panel();
         }
     }
 

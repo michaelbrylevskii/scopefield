@@ -139,10 +139,12 @@ impl Window {
         self.profiles.set_sensitive(!recording && !finishing);
         self.sync_recording_panel();
         self.sync_shutter_panel();
-        self.preferences
-            .sync(&self.settings.borrow(), false, recording || finishing);
+        self.sync_profile_state();
+        self.alternative.set_sensitive(!recording && !finishing);
         for row in [&self.camera, &self.size, &self.rate, &self.format] {
-            let has_items = row.model().is_some_and(|model| model.n_items() > 0);
+            let has_items = row
+                .model()
+                .is_some_and(|model| model.n_items() > u32::from(row == &self.camera));
             row.set_sensitive(!recording && !finishing && has_items);
         }
     }

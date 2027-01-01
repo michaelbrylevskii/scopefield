@@ -40,7 +40,7 @@ impl Capture {
         .context("Cannot create the camera pipeline")?
         .downcast::<gst::Pipeline>()
         .map_err(|_| anyhow::anyhow!("Expected a camera pipeline"))?;
-        if let Some(path) = &camera.device {
+        if let Some(path) = camera.capture_path() {
             let path = path.to_str().context("Invalid camera device path")?;
             pipeline
                 .by_name("source")

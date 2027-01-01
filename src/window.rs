@@ -1,6 +1,7 @@
 mod image;
 mod photo;
 mod preferences;
+mod profiles;
 mod recording_panel;
 mod shutter;
 mod video;
@@ -28,6 +29,7 @@ use crate::{
 struct Session {
     _watch: gst::bus::BusWatchGuard,
     capture: Capture,
+    adjustments: Option<crate::controls::Adjustments>,
 }
 
 enum Select {
@@ -40,7 +42,6 @@ enum Select {
 #[derive(Default)]
 struct Selection {
     cameras: Vec<Camera>,
-    preferred_camera: Option<String>,
     modes: Vec<Mode>,
     sizes: Vec<(u32, u32)>,
     rates: Vec<Rate>,
@@ -55,10 +56,12 @@ struct Window {
     rate: adw::ComboRow,
     format: adw::ComboRow,
     image_controls: adw::PreferencesGroup,
+    reset_image: gtk::Button,
     control_rows: RefCell<Vec<gtk::Widget>>,
     picture: gtk::Picture,
     status: adw::StatusPage,
     retry: gtk::Button,
+    alternative: gtk::DropDown,
     take_photo: gtk::Button,
     photo_countdown: gtk::Label,
     photo_deadline: Cell<Option<Instant>>,
@@ -72,6 +75,7 @@ struct Window {
     settings_path: std::path::PathBuf,
     settings_writable: bool,
     profiles: gtk::DropDown,
+    profile_panel: profiles::Profiles,
     shutter_panel: shutter::ShutterPanel,
     shutter: RefCell<shutter::ShutterState>,
     preferences: preferences::Preferences,
@@ -120,7 +124,10 @@ fn build_window(
         && settings.profile().name == "Default"
         && !settings_path.exists()
     {
-        settings.profile_mut().name = tr("Default").into();
+        settings.profiles[0].name = tr("Default").into();
+    }
+    if test_source && !settings_path.exists() {
+        settings.profiles[0].camera = Some(Camera::test().id);
     }
     settings.theme.apply();
     let preferences = preferences::Preferences::new(&settings);
@@ -183,10 +190,15 @@ fn build_window(
     });
 
     let profiles = gtk::DropDown::builder()
+        .factory(&dropdown_label(13))
+        .list_factory(&dropdown_label(35))
         .css_classes(["capture-header-control"])
         .tooltip_text(tr("Current profile"))
         .build();
     profiles.update_property(&[gtk::accessible::Property::Label(tr("Current profile"))]);
+    let profile_panel = profiles::Profiles::new();
+    header_controls.append(&profile_panel.manage);
+    header_controls.append(&profile_panel.quick_save);
     header_controls.append(&profiles);
     header_controls.append(&preferences_button);
     header_controls.append(&sidebar_toggle);
@@ -234,6 +246,13 @@ fn build_window(
         .title(tr("Image"))
         .visible(false)
         .build();
+    let reset_image = gtk::Button::builder()
+        .label(tr("Reset"))
+        .tooltip_text(tr("Reset image settings to camera defaults"))
+        .css_classes(["flat"])
+        .valign(gtk::Align::Center)
+        .build();
+    image_controls.set_header_suffix(Some(&reset_image));
     page.add(&image_controls);
     let recording_panel = recording_panel::RecordingPanel::new(test_source);
     page.add(&recording_panel.group);
@@ -266,7 +285,21 @@ fn build_window(
         .halign(gtk::Align::Center)
         .visible(false)
         .build();
-    status.set_child(Some(&retry));
+    let status_actions = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .halign(gtk::Align::Center)
+        .build();
+    let alternative = gtk::DropDown::builder()
+        .factory(&dropdown_label(25))
+        .list_factory(&dropdown_label(34))
+        .css_classes(["capture-alternative"])
+        .visible(false)
+        .build();
+    alternative.update_property(&[gtk::accessible::Property::Label(tr("Choose a camera"))]);
+    status_actions.append(&alternative);
+    status_actions.append(&retry);
+    status.set_child(Some(&status_actions));
     preview.add_overlay(&status);
     let photo_countdown = gtk::Label::builder()
         .halign(gtk::Align::Center)
@@ -346,10 +379,12 @@ fn build_window(
         rate,
         format,
         image_controls,
+        reset_image,
         control_rows: RefCell::default(),
         picture,
         status,
         retry,
+        alternative,
         take_photo,
         photo_countdown,
         photo_deadline: Cell::new(None),
@@ -363,6 +398,7 @@ fn build_window(
         settings_path,
         settings_writable,
         profiles,
+        profile_panel,
         shutter_panel,
         shutter: RefCell::default(),
         preferences,
@@ -377,13 +413,9 @@ fn build_window(
         test_source,
     });
     window.sync_profile_picker();
-    window
-        .preferences
-        .sync(&window.settings.borrow(), true, false);
+    window.preferences.sync(&window.settings.borrow());
     window.connect(app);
     window.refresh_audio_inputs();
-    window.selection.borrow_mut().preferred_camera =
-        window.settings.borrow().profile().camera.clone();
     window.refresh_cameras();
     if let Some(error) = settings_error {
         window.toast(&format!("{} · {error}", tr("Settings could not be read")));
@@ -395,6 +427,23 @@ fn build_window(
 impl Window {
     fn connect(self: &Rc<Self>, app: &adw::Application) {
         self.preferences.connect(self);
+        self.profile_panel.connect(self, app);
+        let weak = Rc::downgrade(self);
+        self.reset_image.connect_clicked(move |_| {
+            if let Some(window) = weak.upgrade() {
+                window.confirm_reset_image();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.alternative.connect_selected_notify(move |picker| {
+            if let Some(window) = weak.upgrade().filter(|window| !window.updating.get())
+                && !window.camera_locked()
+                && picker.selected() > 0
+                && picker.selected() != gtk::INVALID_LIST_POSITION
+            {
+                window.camera.set_selected(picker.selected());
+            }
+        });
         self.shutter_panel.connect(self);
         self.recording_panel.connect(self);
         let weak = Rc::downgrade(self);
@@ -411,6 +460,10 @@ impl Window {
                 state.finish_recording();
                 glib::Propagation::Stop
             } else {
+                if state.settings.borrow().modified() {
+                    state.resolve_edits(None);
+                    return glib::Propagation::Stop;
+                }
                 state.stop();
                 glib::Propagation::Proceed
             }
@@ -486,29 +539,45 @@ impl Window {
         } else {
             Camera::discover()
         };
+        self.set_cameras(cameras, false);
+    }
+
+    fn selected_camera(&self, selection: &Selection) -> Option<Camera> {
+        let index = self.camera.selected().checked_sub(1)?;
+        selection.cameras.get(index as usize).cloned()
+    }
+
+    fn set_cameras(self: &Rc<Self>, cameras: Vec<Camera>, force: bool) {
+        let wanted = self.settings.borrow().profile().camera.clone();
         let mut selection = self.selection.borrow_mut();
-        if selection.cameras == cameras && self.camera.model().is_some() {
+        if !force && selection.cameras == cameras && self.camera.model().is_some() {
             return;
         }
-        let previous = selected(&self.camera, &selection.cameras);
-        let index = selection
-            .preferred_camera
-            .as_ref()
-            .map(|id| cameras.iter().position(|camera| &camera.id == id))
-            .unwrap_or_else(|| (!cameras.is_empty()).then_some(0));
+        let previous = self.selected_camera(&selection);
+        let index = crate::camera::matching_index(&cameras, wanted.as_deref());
         let current = index.and_then(|index| cameras.get(index));
-        let changed = previous.as_ref() != current || self.camera.model().is_none();
+        let changed = force || previous.as_ref() != current || self.camera.model().is_none();
+        let missing = current.is_none();
         self.updating.set(true);
         fill(
             &self.camera,
-            cameras.iter().map(|camera| camera.label.clone()),
-            index,
+            std::iter::once(tr("Camera off").to_owned())
+                .chain(cameras.iter().map(|camera| camera.label.clone())),
+            Some(index.map_or(0, |index| index + 1)),
         );
+        let choices = gtk::StringList::new(&[tr("Choose a camera…")]);
+        for device in &cameras {
+            choices.append(&device.label);
+        }
+        self.alternative.set_model(Some(&choices));
+        self.alternative.set_selected(0);
         self.updating.set(false);
         selection.cameras = cameras;
         drop(selection);
         if changed {
             self.finish_recording();
+        }
+        if changed || missing {
             self.camera_changed(false);
         } else {
             self.update_recording_controls();
@@ -518,10 +587,7 @@ impl Window {
     fn camera_changed(self: &Rc<Self>, remember: bool) {
         self.stop();
         let mut selection = self.selection.borrow_mut();
-        let camera = selected(&self.camera, &selection.cameras);
-        if selection.preferred_camera.is_none() || remember {
-            selection.preferred_camera = camera.as_ref().map(|camera| camera.id.clone());
-        }
+        let camera = self.selected_camera(&selection);
         selection.active = None;
         let result = camera.as_ref().map(Camera::modes).transpose();
         selection.modes = match &result {
@@ -544,7 +610,7 @@ impl Window {
             saved.map(|mode| mode.pixel),
         );
         if let Some(camera) = &camera
-            && (remember || self.settings.borrow().profile().camera.is_none())
+            && remember
         {
             self.remember_capture(camera, self.selection.borrow().active);
         }
@@ -560,16 +626,41 @@ impl Window {
             (Some(_), Err(error)) => {
                 self.show_status("Could not open camera", &format!("{error:#}"))
             }
-            (None, _) => self.show_status(
-                "No camera selected",
-                tr("Connect a USB camera or choose an available camera."),
-            ),
+            (None, _) => {
+                if remember {
+                    self.edit_profile(|profile| {
+                        profile.camera = None;
+                        profile.camera_label = None;
+                        profile.mode = None;
+                        profile.controls.clear();
+                        profile.shutter.button = None;
+                    });
+                }
+                let settings = self.settings.borrow();
+                let profile = settings.profile();
+                let title = if profile.camera.is_some() {
+                    "Profile camera disconnected"
+                } else {
+                    "No camera selected"
+                };
+                let hint = if self.selection.borrow().cameras.is_empty() {
+                    tr("Connect a USB camera to continue.")
+                } else if profile.camera.is_some() {
+                    tr("Reconnect it or choose another camera below.")
+                } else {
+                    tr("Choose a camera to start the preview.")
+                };
+                let description = profile
+                    .camera_title()
+                    .map_or_else(|| hint.into(), |name| format!("{name}\n{hint}"));
+                self.show_status(title, &description);
+            }
         }
     }
 
     fn mode_changed(self: &Rc<Self>, choice: &Select) {
         let selection = self.selection.borrow();
-        let Some(camera) = selected(&self.camera, &selection.cameras) else {
+        let Some(camera) = self.selected_camera(&selection) else {
             return;
         };
         let old = selection.active;
@@ -705,6 +796,7 @@ impl Window {
             Ok(Session {
                 _watch: watch,
                 capture,
+                adjustments: None,
             })
         })();
         match result {
@@ -838,36 +930,32 @@ impl Window {
     fn show_status(&self, title: &'static str, description: &str) {
         self.cancel_delayed_photo();
         self.awaiting_frame.set(false);
-        self.retry.set_visible(
-            self.camera.selected() != gtk::INVALID_LIST_POSITION && title != "Starting camera…",
-        );
+        self.retry
+            .set_visible(self.camera.selected() > 0 && title != "Starting camera…");
         self.status.set_title(tr(title));
-        self.status.set_description(Some(description));
+        self.alternative.set_visible(
+            self.camera.selected() == 0
+                && self
+                    .alternative
+                    .model()
+                    .is_some_and(|choices| choices.n_items() > 1),
+        );
+        self.status
+            .set_description(Some(&glib::markup_escape_text(description)));
         self.status.set_visible(true);
         self.take_photo.set_sensitive(false);
         self.update_recording_controls();
     }
 
     fn apply_profile(self: &Rc<Self>) {
-        let preferred = self.settings.borrow().profile().camera.clone();
-        let mut selection = self.selection.borrow_mut();
-        let index = preferred
-            .as_ref()
-            .map(|id| selection.cameras.iter().position(|camera| &camera.id == id))
-            .unwrap_or_else(|| (!selection.cameras.is_empty()).then_some(0));
-        selection.preferred_camera = preferred;
-        drop(selection);
-        self.updating.set(true);
-        self.camera
-            .set_selected(index.map_or(gtk::INVALID_LIST_POSITION, |index| index as u32));
-        self.updating.set(false);
-        self.camera_changed(false);
+        let cameras = self.selection.borrow().cameras.clone();
+        self.set_cameras(cameras, true);
     }
 
     fn remember_capture(&self, camera: &Camera, mode: Option<Mode>) {
-        self.mutate_settings(|settings| {
-            let profile = settings.profile_mut();
+        self.edit_profile(|profile| {
             if profile.camera.as_ref() != Some(&camera.id) {
+                profile.camera_label = Some(camera.title().to_string());
                 profile.controls.clear();
                 if profile.camera.is_some() {
                     profile.shutter.button = None;
@@ -880,22 +968,24 @@ impl Window {
 
     fn mutate_settings(&self, mutate: impl FnOnce(&mut Settings)) {
         mutate(&mut self.settings.borrow_mut());
-        self.save_settings(false);
+        let settings = self.settings.borrow();
+        self.preferences.sync(&settings);
+        self.write_settings(&settings);
     }
 
-    fn save_settings(&self, profile_changed: bool) {
-        let settings = self.settings.borrow();
-        self.preferences
-            .sync(&settings, profile_changed, self.camera_locked());
-        self.sync_recording_panel();
-        if self.settings_writable
-            && let Err(error) = settings.save(&self.settings_path)
-        {
+    fn write_settings(&self, settings: &Settings) -> bool {
+        if !self.settings_writable {
+            self.toast(tr("Settings could not be saved"));
+            return false;
+        }
+        if let Err(error) = settings.save(&self.settings_path) {
             self.toast(&format!(
                 "{} · {error:#}",
                 tr("Settings could not be saved")
             ));
+            return false;
         }
+        true
     }
 
     fn camera_locked(&self) -> bool {
@@ -905,6 +995,10 @@ impl Window {
     fn toast(&self, message: &str) {
         let toast = adw::Toast::new(message);
         toast.set_use_markup(false);
+        if self.profile_panel.dialog.is_mapped() {
+            self.profile_panel.dialog.add_toast(toast);
+            return;
+        }
         if self.preferences.dialog.is_mapped() {
             self.preferences.dialog.add_toast(toast);
             return;
@@ -916,6 +1010,28 @@ impl Window {
             self.window_toasts.add_toast(toast);
         }
     }
+}
+
+fn dropdown_label(limit: i32) -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(move |_, object| {
+        let item = object.downcast_ref::<gtk::ListItem>().unwrap();
+        let label = gtk::Label::builder()
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .max_width_chars(limit)
+            .xalign(0.)
+            .build();
+        item.set_child(Some(&label));
+    });
+    factory.connect_bind(|_, object| {
+        let item = object.downcast_ref::<gtk::ListItem>().unwrap();
+        if let Some(label) = item.child().and_downcast::<gtk::Label>()
+            && let Some(value) = item.item().and_downcast::<gtk::StringObject>()
+        {
+            label.set_text(&value.string());
+        }
+    });
+    factory
 }
 
 fn distinct<T: Ord>(values: impl Iterator<Item = T>) -> Vec<T> {
@@ -961,7 +1077,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a GTK display"]
-    fn live_mode_changes_reopen_the_capture_and_persist_the_new_mode() {
+    fn live_capture_profiles_and_camera_hotplug() {
         gst::init().unwrap();
         adw::init().unwrap();
         let app = adw::Application::builder()
@@ -1006,6 +1122,12 @@ mod tests {
 
         wait_for_mode((1280, 720), gst::Fraction::new(30, 1));
         let owner = window.owner.upgrade().unwrap();
+        assert_eq!(owner.icon_name().as_deref(), Some(crate::APP_ID));
+        assert!(
+            gtk::IconTheme::for_display(&gtk::prelude::WidgetExt::display(&owner))
+                .has_icon(crate::APP_ID)
+        );
+        assert!(!window.profile_panel.quick_save.is_sensitive());
         let settings_button = window
             .profiles
             .next_sibling()
@@ -1142,6 +1264,10 @@ mod tests {
         wait_for_mode((640, 480), gst::Fraction::new(30, 1));
         window.rate.set_selected(0);
         wait_for_mode((640, 480), gst::Fraction::new(15, 1));
+        assert!(window.settings.borrow().modified());
+        assert!(window.profile_panel.quick_save.is_sensitive());
+        window.profile_panel.quick_save.emit_clicked();
+        assert!(!window.settings.borrow().modified());
         let stored = Settings::load(&settings_path)
             .unwrap()
             .profile()
@@ -1178,6 +1304,14 @@ mod tests {
             });
         }
         select_label(&panel.photo, PhotoFormat::Jpeg.label());
+        assert_eq!(
+            Settings::load(&settings_path)
+                .unwrap()
+                .profile()
+                .photo_format,
+            PhotoFormat::Png
+        );
+        window.profile_panel.quick_save.emit_clicked();
         let mut settings = Settings::load(&settings_path).unwrap();
         assert_eq!(settings.profile().photo_format, PhotoFormat::Jpeg);
         let mut silent = settings.profile().clone();
@@ -1280,6 +1414,115 @@ mod tests {
             assert_eq!(files.len(), 1);
             assert_eq!(files[0].extension().unwrap(), options.container.extension());
         }
+        window.set_cameras(vec![], false);
+        assert!(window.session.borrow().is_none());
+        assert!(!window.alternative.is_visible());
+        let mut other = Camera::test();
+        other.id = "other".into();
+        other.label = "Other".into();
+        window.set_cameras(vec![other.clone()], false);
+        assert!(window.session.borrow().is_none());
+        assert_eq!(window.camera.selected(), 0);
+        assert!(window.alternative.is_visible());
+        assert!(!window.settings.borrow().modified());
+        window.set_cameras(vec![other.clone(), Camera::test()], false);
+        assert_eq!(window.camera.selected(), 2);
+        window.set_cameras(vec![other], false);
+        window.alternative.set_selected(1);
+        assert_eq!(
+            window.settings.borrow().profile().camera.as_deref(),
+            Some("other")
+        );
+        assert!(window.settings.borrow().modified());
+        assert_eq!(
+            Settings::load(&settings_path)
+                .unwrap()
+                .profile()
+                .camera
+                .as_deref(),
+            Some("test")
+        );
+        window.profiles.set_selected(1);
+        assert_eq!(window.profiles.selected(), 0);
+        let alert = owner
+            .visible_dialog()
+            .unwrap()
+            .downcast::<adw::AlertDialog>()
+            .unwrap();
+        alert.force_close();
+        assert!(window.settings.borrow().modified());
+        window.profile_panel.manage.emit_clicked();
+        assert_eq!(
+            owner.visible_dialog().as_ref(),
+            Some(window.profile_panel.dialog.upcast_ref())
+        );
+        window.profile_panel.quick_save.emit_clicked();
+        assert_eq!(
+            Settings::load(&settings_path)
+                .unwrap()
+                .profile()
+                .camera
+                .as_deref(),
+            Some("other")
+        );
+        window.exercise_profile_actions();
+        window.profile_panel.dialog.force_close();
+        window.set_cameras(vec![Camera::test()], true);
+        assert_eq!(window.camera.selected(), 1);
+        window.camera.set_selected(0);
+        assert!(window.session.borrow().is_none());
+        assert!(window.settings.borrow().modified());
+        let previous = window.settings.borrow().active;
+        window.owner.upgrade().unwrap().close();
+        let alert = owner
+            .visible_dialog()
+            .unwrap()
+            .downcast::<adw::AlertDialog>()
+            .unwrap();
+        alert.force_close();
+        assert!(window.settings.borrow().modified());
+        assert_eq!(window.settings.borrow().active, previous);
+        window.profile_panel.quick_save.emit_clicked();
+        assert!(
+            Settings::load(&settings_path)
+                .unwrap()
+                .profile()
+                .camera
+                .is_none()
+        );
+        for response in ["discard", "save"] {
+            window.camera.set_selected(1);
+            assert!(window.settings.borrow().modified());
+            window.profiles.set_selected(0);
+            let prompt = owner
+                .visible_dialog()
+                .unwrap()
+                .downcast::<adw::AlertDialog>()
+                .unwrap();
+            prompt.set_close_response(response);
+            prompt.force_close();
+            let saved = Settings::load(&settings_path).unwrap();
+            assert_eq!(saved.active, 0);
+            assert_eq!(
+                saved.profiles[previous].camera.is_some(),
+                response == "save"
+            );
+            assert!(!window.settings.borrow().modified());
+            window.profiles.set_selected(previous as u32);
+        }
+        // A failed save must leave the editable copy and the current picker intact.
+        let backup = directory.path().join("saved.json");
+        std::fs::rename(&settings_path, &backup).unwrap();
+        std::fs::create_dir(&settings_path).unwrap();
+        window.camera.set_selected(0);
+        window.profile_panel.quick_save.emit_clicked();
+        assert!(window.settings.borrow().modified());
+        assert!(window.profile_panel.quick_save.is_sensitive());
+        assert_eq!(window.profiles.selected() as usize, previous);
+        std::fs::remove_dir(&settings_path).unwrap();
+        std::fs::rename(backup, &settings_path).unwrap();
+        window.profile_panel.quick_save.emit_clicked();
+        assert!(!window.settings.borrow().modified());
         window.owner.upgrade().unwrap().close();
     }
 }
