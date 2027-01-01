@@ -128,6 +128,7 @@ fn build_window(
     let owner = adw::ApplicationWindow::builder()
         .application(app)
         .title("Scopefield")
+        .icon_name(crate::APP_ID)
         .default_width(1040)
         .default_height(680)
         .width_request(360)

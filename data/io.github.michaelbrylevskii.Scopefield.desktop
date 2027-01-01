@@ -11,3 +11,4 @@ Categories=AudioVideo;Video;
 Keywords=microscope;camera;photo;video;UVC;
 Keywords[ru]=микроскоп;камера;фото;видео;UVC;
 StartupNotify=true
+StartupWMClass=io.github.michaelbrylevskii.Scopefield

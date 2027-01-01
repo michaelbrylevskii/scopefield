@@ -20,6 +20,7 @@ fn install_resources() {
     let display = gtk::gdk::Display::default().expect("GTK requires a display");
     gtk::IconTheme::for_display(&display)
         .add_resource_path("/io/github/michaelbrylevskii/Scopefield/icons");
+    gtk::Window::set_default_icon_name(APP_ID);
 }
 
 fn main() -> glib::ExitCode {
